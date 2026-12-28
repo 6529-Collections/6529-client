@@ -83,6 +83,8 @@ pub struct State {
     pub attachments: bool,
     /// Message sends fail as if the network were down.
     pub sends_offline: bool,
+    /// How many sends actually came back `offline`.
+    pub offline_hits: usize,
     /// Encrypted attachments by blob id.
     pub blobs: HashMap<String, FakeBlob>,
 }
@@ -751,8 +753,12 @@ impl E2eeApi for FakeApi {
     ) -> ApiResult<SendMessageResponse> {
         self.log("POST", "e2ee/groups/:g/messages");
         self.armed("e2ee/groups/:g/messages")?;
-        if self.ds.state.lock().unwrap().sends_offline {
-            return Err(ApiError::new(0, None, "offline"));
+        {
+            let mut s = self.ds.state.lock().unwrap();
+            if s.sends_offline {
+                s.offline_hits += 1;
+                return Err(ApiError::new(0, None, "offline"));
+            }
         }
         self.own_device(&self.ds.state.lock().unwrap(), &body.sender_device_key)?;
         let out = parse(self.group(GroupCall::Send(group.into(), body.clone()))?)?;

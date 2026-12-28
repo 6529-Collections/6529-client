@@ -30,7 +30,8 @@ impl Rng {
     }
 }
 
-/// How often each fault took effect.
+/// How often each fault took effect. `offline` counts sends the transport
+/// actually answered `offline`, not how often the fault was armed.
 #[derive(Debug, Default)]
 struct Faults {
     refused: usize,
@@ -149,7 +150,7 @@ fn run(seed: u64, faults: &mut Faults) {
             2 => faults.lost += usize::from(!s.lose_once.remove(SEND)),
             3 => faults.stale += usize::from(!s.stale_log_once.remove(&profile)),
             4 => {
-                faults.offline += 1;
+                faults.offline += std::mem::take(&mut s.offline_hits);
                 s.sends_offline = false;
             }
             _ => {}
