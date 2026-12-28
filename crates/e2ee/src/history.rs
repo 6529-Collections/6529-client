@@ -40,6 +40,7 @@ fn restored_group(g: &BackupGroup, read_seq: u64) -> StoredGroup {
         roster_check_needed: false,
         sent_seqs: vec![],
         sent_changes: BTreeMap::new(),
+        settled: BTreeMap::new(),
         read_seq,
         created_at: g.created_at,
         joined_at: g.joined_at,

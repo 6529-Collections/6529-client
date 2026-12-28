@@ -7,7 +7,7 @@ use crate::engine::{Engine, Extra, GroupRuntime};
 use crate::error::{E2eeError, Result};
 use crate::groups::is_active;
 use crate::maintenance::{CommitRun, Planner, STALL_RETRY_MS};
-use crate::messages::apply_own;
+use crate::messages::at_log;
 use crate::payload::{Payload, PayloadBody, encode_payload, new_message_id};
 use crate::records::{
     MessageKind, NotifyHint, NotifyKind, SealedOutboxMessage, StoredMessage, StoredOutboxItem,
@@ -121,10 +121,12 @@ impl Engine {
                     latest_edit: None,
                     imported: imp.clone(),
                 });
-            } else {
-                apply_own(rt, &payload, &profile, &own);
             }
             rt.outbox.insert(item.id.clone(), item.clone());
+            if payload.t() != "msg" {
+                e.load_message(rt, payload.target())?;
+                at_log(rt, payload.target(), &profile, &own, |_| {});
+            }
             e.checkpoint(
                 &mut [&mut *rt],
                 Extra {
@@ -261,11 +263,14 @@ impl Engine {
             rt.record.sent_changes.insert(seq, i.payload.clone());
         }
         if item.is_some_and(|i| i.payload.t() == "msg") && self.load_message(rt, id)? {
-            if let Some(m) = rt.messages.get_mut(id) {
-                m.pending = false;
-                m.seq = seq;
-                m.server_ts = created_at;
-            }
+            let own = self.own_key()?;
+            at_log(rt, id, &self.opts.profile_id, &own, |rt| {
+                if let Some(m) = rt.messages.get_mut(id) {
+                    m.pending = false;
+                    m.seq = seq;
+                    m.server_ts = created_at;
+                }
+            });
             rt.dirty.insert(id.to_string());
         }
         rt.record.updated_at = rt.record.updated_at.max(created_at);
@@ -281,10 +286,15 @@ impl Engine {
 
     fn drop_item(&mut self, rt: &mut GroupRuntime, id: &str, code: Option<String>) -> Result<()> {
         let item = rt.outbox.remove(id);
-        if item.is_some_and(|i| i.payload.t() == "msg")
+        if let Some(i) = item.as_ref().filter(|i| i.payload.t() != "msg") {
+            let own = self.own_key()?;
+            self.load_message(rt, i.payload.target())?;
+            at_log(rt, i.payload.target(), &self.opts.profile_id, &own, |_| {});
+        } else if item.is_some()
             && self.load_message(rt, id)?
             && rt.messages.get(id).is_some_and(|m| m.pending)
         {
+            rt.record.settled.remove(id);
             rt.messages.remove(id);
             rt.dirty.remove(id);
             rt.deleted.insert(id.to_string());

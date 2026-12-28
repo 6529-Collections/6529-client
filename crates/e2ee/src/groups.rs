@@ -50,6 +50,7 @@ pub fn new_group_record(
         roster_check_needed: false,
         sent_seqs: vec![],
         sent_changes: BTreeMap::new(),
+        settled: BTreeMap::new(),
         read_seq: 0,
         created_at,
         joined_at,
@@ -191,6 +192,9 @@ impl Engine {
         rt.record.status = status;
         rt.record.pending_commit = None;
         rt.record.delayed = false;
+        // The log is not read again, so nothing goes back to these.
+        rt.record.sent_changes.clear();
+        rt.record.settled.clear();
         self.checkpoint(&mut [&mut *rt], Extra::default())
     }
 

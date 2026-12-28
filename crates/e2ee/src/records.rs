@@ -254,6 +254,10 @@ pub struct StoredGroup {
     /// log reaches them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sent_changes: BTreeMap<u64, Payload>,
+    /// Messages as the log has them, while this device's own changes to them
+    /// are ahead of it. A refused change goes back to this.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub settled: BTreeMap<String, StoredMessage>,
     pub read_seq: u64,
     pub created_at: i64,
     pub joined_at: i64,

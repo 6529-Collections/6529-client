@@ -202,9 +202,20 @@ pub fn apply_own(rt: &mut GroupRuntime, payload: &Payload, profile: &str, device
     apply_payload(rt, payload, &meta);
 }
 
-/// Puts this device's changes to `target` that the log has not reached yet
-/// back on top, in the order they are sent.
-pub fn reapply_own(rt: &mut GroupRuntime, target: &str, profile: &str, device_key: &str) {
+/// Runs `change` on `target` as the log has it, then puts this device's own
+/// changes that the log has not reached back on top, in the order they are
+/// sent. The caller loads `target` first.
+pub fn at_log(
+    rt: &mut GroupRuntime,
+    target: &str,
+    profile: &str,
+    device_key: &str,
+    change: impl FnOnce(&mut GroupRuntime),
+) {
+    if let Some(m) = rt.record.settled.remove(target) {
+        rt.put_message(m);
+    }
+    change(rt);
     let mut queued: Vec<_> = rt.outbox.values().collect();
     queued.sort_by_key(|o| (o.created_at, &o.id));
     let ahead: Vec<Payload> = rt
@@ -215,6 +226,12 @@ pub fn reapply_own(rt: &mut GroupRuntime, target: &str, profile: &str, device_ke
         .filter(|p| p.t() != "msg" && p.target() == target)
         .cloned()
         .collect();
+    if ahead.is_empty() {
+        return;
+    }
+    if let Some(m) = rt.messages.get(target).cloned() {
+        rt.record.settled.insert(target.to_string(), m);
+    }
     for payload in &ahead {
         apply_own(rt, payload, profile, device_key);
     }
@@ -259,6 +276,7 @@ mod tests {
             roster_check_needed: false,
             sent_seqs: vec![],
             sent_changes: BTreeMap::new(),
+            settled: BTreeMap::new(),
             read_seq: 0,
             created_at: 0,
             joined_at: 0,

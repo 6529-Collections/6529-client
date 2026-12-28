@@ -9,7 +9,7 @@ use crate::engine::{Engine, GroupRuntime};
 use crate::error::{E2eeError, Result};
 use crate::groups::{is_active, member_refs, touch_activity};
 use crate::messages::{
-    PayloadMeta, apply_own, apply_payload, placeholder_message, reapply_own, undecryptable_id,
+    PayloadMeta, apply_own, apply_payload, at_log, placeholder_message, undecryptable_id,
 };
 use crate::mls::{ProcessResult, ProposalSummary, StagedSummary};
 use crate::notices::{CommitChange, credential_wallets, derive_commit_notices};
@@ -335,8 +335,10 @@ impl Engine {
     fn apply_own_at_seq(&mut self, rt: &mut GroupRuntime, payload: &Payload) -> Result<()> {
         let own = self.own_key()?;
         self.load_message(rt, payload.target())?;
-        apply_own(rt, payload, &self.opts.profile_id, &own);
-        reapply_own(rt, payload.target(), &self.opts.profile_id, &own);
+        let profile = &self.opts.profile_id;
+        at_log(rt, payload.target(), profile, &own, |rt| {
+            apply_own(rt, payload, profile, &own);
+        });
         Ok(())
     }
 
@@ -355,11 +357,14 @@ impl Engine {
         if let Some(e) = entry.as_ref().filter(|e| e.payload.t() != "msg") {
             self.apply_own_at_seq(rt, &e.payload)?;
         } else if entry.is_some() && self.load_message(rt, &id)? {
-            if let Some(m) = rt.messages.get_mut(&id) {
-                m.pending = false;
-                m.seq = item.seq;
-                m.server_ts = item.created_at;
-            }
+            let own = self.own_key()?;
+            at_log(rt, &id, &self.opts.profile_id, &own, |rt| {
+                if let Some(m) = rt.messages.get_mut(&id) {
+                    m.pending = false;
+                    m.seq = item.seq;
+                    m.server_ts = item.created_at;
+                }
+            });
             rt.dirty.insert(id);
         }
         Ok(true)
@@ -425,9 +430,10 @@ impl Engine {
             sig: decrypted.sig.clone(),
             pending: false,
         };
-        apply_payload(rt, &payload, &meta);
         let own = self.own_key()?;
-        reapply_own(rt, payload.target(), &self.opts.profile_id, &own);
+        at_log(rt, payload.target(), &self.opts.profile_id, &own, |rt| {
+            apply_payload(rt, &payload, &meta);
+        });
         rt.record.updated_at = rt.record.updated_at.max(item.created_at);
         Ok(())
     }

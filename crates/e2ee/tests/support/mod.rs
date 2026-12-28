@@ -750,6 +750,7 @@ impl E2eeApi for FakeApi {
         body: &SendMessageRequest,
     ) -> ApiResult<SendMessageResponse> {
         self.log("POST", "e2ee/groups/:g/messages");
+        self.armed("e2ee/groups/:g/messages")?;
         if self.ds.state.lock().unwrap().sends_offline {
             return Err(ApiError::new(0, None, "offline"));
         }
