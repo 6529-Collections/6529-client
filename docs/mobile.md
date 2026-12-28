@@ -45,7 +45,7 @@ The [iOS header](https://github.com/6529-Collections/6529-mobile/blob/main/ios/A
 
 ## Time available for consent
 
-The current experiment gives a tap ten seconds, including both requests and the user's decision. [Android](https://github.com/6529-Collections/6529-mobile/blob/main/android/app/src/stagingDebug/java/com/core6529/app/WaveReader.java) and [iOS](https://github.com/6529-Collections/6529-mobile/blob/main/ios/App/App/ReaderConsentState.swift) also measure from receipt of the tap. Each host requires at least four seconds left before presenting the prompt. If the operation expires, the host must discard it.
+The current experiment gives a tap ten seconds, including both requests and the user's decision. [iOS](https://github.com/6529-Collections/6529-mobile/blob/main/ios/App/App/ReaderConsentState.swift) requires at least four seconds left to present the prompt. [Android](https://github.com/6529-Collections/6529-mobile/blob/main/android/app/src/stagingDebug/java/com/core6529/app/WaveReader.java) applies that minimum when a tap waits for the first page to load. An [Android test](https://github.com/6529-Collections/6529-mobile/blob/main/android/app/src/test/reader/com/core6529/app/WaveReaderTest.java) shows that an already loaded view can present the prompt with five milliseconds left. Neither path extends the deadline. The host must discard an expired operation.
 
 Someone using a screen reader or switch control can run out of time even on a fast connection. A production version needs an accessible consent period independent of network latency. That change requires both hosts and Client to agree on when to start a fresh check after the user responds. Increasing only the Rust timeout would still leave the native deadlines in force.
 
