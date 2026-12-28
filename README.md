@@ -104,9 +104,11 @@ A caller that already knows the expected identifier can change gateways without 
 
 ## Integration into 6529
 
-Your phone can receive an edit to a drop before it receives the reactions to the original text, even though your browser saw everything in order. Once they’ve both caught up, we want them to agree on which reactions still count.
+Today, Desktop, Mobile and Web rely on the 6529 API to read and post drops. The goal is for the members of a Wave to run their own network and exchange messages without going through that API.
 
-That’s one reason to share Client’s Rust code across Desktop, Mobile and Web. We can write the rule once and apply it everywhere, whether the events arrive through the 6529 API or directly from another user over a peer-to-peer connection.
+To do that, each device needs to keep its own history, verify who wrote each drop and check that the author had permission to post in the Wave. The devices also have to agree on how to interpret that history, even when they receive events in different orders.
+
+If your phone receives an edit before the original drop, for example, it still has to work out which reactions apply to the edited text. We want all three applications to use the same Rust code in Client to make that decision.
 
 ### Desktop
 
@@ -128,9 +130,9 @@ The same approach would work for the rules that determine what appears in a Wave
 
 ### P2P
 
-[6529 P2P](https://github.com/6529-Collections/6529-p2p) experiments with sending messages directly between devices, forwarding them through other peers and leaving them in a mailbox for someone who’s offline. To [connect Client to that network](https://github.com/6529-Collections/6529-p2p/blob/main/docs/6529-integration.md), we’d need a new transport adapter because the [one we use for relays](crates/transport/src/relay.rs) speaks a different protocol.
+Under the [6529 P2P proposal](https://github.com/6529-Collections/6529-p2p/blob/main/docs/6529-integration.md), devices would exchange messages directly whenever they can reach one another. Members would choose or run the relays that forward messages and hold them for offline recipients. Because each device keeps its own history, members would be free to change relays without asking the previous operator to transfer the conversation.
 
-A phone that receives a drop directly from its author can still find a copy in its mailbox the next day. If Client saves the signed event’s ID alongside the drop, it can recognize the second copy even after the app has restarted.
+Client’s [existing relay adapter](crates/transport/src/relay.rs) speaks a different protocol from the ones in [6529 P2P](https://github.com/6529-Collections/6529-p2p). To use those protocols, we’d need a new adapter and a way to recognize a message across routes and restarts. For example, a phone that receives a drop directly from its author one evening needs to recognize the same drop in its mailbox the next morning.
 
 ## Build and try it
 
