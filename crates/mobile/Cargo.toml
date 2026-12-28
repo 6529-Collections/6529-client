@@ -1,0 +1,17 @@
+[package]
+name = "client-mobile"
+description = "Native staging account lifecycle and one-shot Wave reader"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+client-core = { path = "../core" }

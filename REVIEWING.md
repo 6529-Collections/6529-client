@@ -7,6 +7,7 @@ Start with the behavior the pull request claims to change. Trace one successful 
 | Area | Question | Evidence |
 | --- | --- | --- |
 | Desktop | Can a host distinguish an empty profile from a failed startup? Does closing stdin still stop the child? | [Contract](docs/serve.md) and [process tests](crates/cli/tests/serve.rs) |
+| Mobile | Does a profile switch invalidate the previous tap even if a response arrives after consent? | [Reader contract](docs/mobile.md) and [scene tests](crates/core/src/api/native_reader/scene.rs) |
 | Signing | What does the user authorize? Does changing the active account or device change the decision? | [Decoder](crates/signer/src/decode.rs) and [refusals](crates/signer/tests/decode_and_refuse.rs) |
 | Wave history | Can two deliveries create two posts? What happens if the reply arrives after the live update? | [Outbox example](docs/waves.md#one-post-two-ways-to-confirm-it) and [delivery tests](crates/transport/tests/conformance.rs) |
 | Events | Which version did a reaction endorse? Can an older copy replace a deletion? | [Merge rules](crates/events/src/merge.rs) and [local store](crates/core/src/store.rs) |

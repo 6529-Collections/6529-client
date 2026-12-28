@@ -10,6 +10,7 @@ To see what Client can already decide on its own, [run the merge test](../README
 | --- | --- | --- |
 | Evaluating Client for an application | [Current use and proposals by platform](../README.md#integration-into-6529) | [Implementation limits](../README.md#implementation-limits) |
 | Integrating a desktop application | [Processes and state](architecture.md) | [Startup, requests and shutdown](serve.md) |
+| Integrating a mobile notification | [Reader and account ownership](mobile.md) | [Route checks](../crates/mobile/src/platform/binding_tests.rs) |
 | Implementing a Wave reader | [Sync, missing history and retries](waves.md) | [Delivery conformance tests](../crates/transport/tests/conformance.rs) |
 | Connecting a peer or relay | [Current adapters and the P2P proposal](waves.md#delivery-from-several-sources) | [Proposed checks for a change of relay](testing.md#testing-independence-from-a-provider) |
 | Designing an account or device flow | [Signing and approvals](architecture.md#signing-and-approvals) | [Enrollment, trust and recovery](mls.md) |
