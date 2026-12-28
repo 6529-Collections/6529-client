@@ -1,12 +1,12 @@
 # 6529 Client
 
-6529 Client implements the replication and messaging protocols of the [6529 network](https://6529.io) in Rust. Its libraries synchronize conversations into a local SQLite database, verify signed posts and edits, and exchange end-to-end encrypted messages across devices. A host application supplies the user interface and selects the accounts, conversations and data sources.
+A **Wave** is a conversation on the [6529 network](https://6529.io). We’re building 6529 Client so that the members of a Wave can operate their own network, exchange messages and keep their history without depending on 6529.io.
 
-The central design problem is that **a conversation is mutable even when every event in it is signed**. A post and an edit to that post can both have valid signatures. A client receiving the edit first must eventually display the same text as a client receiving the post first. Both clients must also agree on whether a reaction to the original text still counts after the edit.
+Today, an application can ask the 6529 API for the latest version of a post. When members exchange messages directly, each device has to reconstruct that version from the original post and its edits. A signature can tell you which device signed an edit, but it can’t tell you whether the author had permission to make it or whether a relay withheld a later edit.
 
-The client therefore separates **delivery**, **verification** and **merge rules**. Two replicas with the same valid events can compute the same state even if different relays delivered those events in different orders. The harder problem is getting both replicas to see the same events. A signature can authenticate an edit. It cannot reveal that a relay withheld a later one.
+6529 Client provides Rust libraries for verifying signed events, deciding which version of each post to display and keeping a local copy of a Wave. In the [proposed architecture](https://github.com/6529-Collections/6529-p2p/blob/main/docs/6529-integration.md), Desktop, Mobile and Web would run that code on each participant’s device. 6529 P2P would carry messages between devices, either directly or through relays the members choose.
 
-**Where it runs today.** [Desktop](#desktop) launches 6529 Client but still uses the web application to read and post messages. The Rust command-line client can already do both against the staging service.
+**What works today.** Client can synchronize Waves from the API into SQLite. Its signed event libraries can verify and merge events in memory. [Desktop](#desktop) starts Client, but its web application still reads and posts through the API. We have yet to connect Client to P2P or [remove the remaining dependencies on hosted services](docs/architecture.md#what-still-depends-on-a-service).
 
 ## Contents
 
@@ -29,7 +29,7 @@ The client therefore separates **delivery**, **verification** and **merge rules*
 
 ## System architecture
 
-The [Cargo workspace](Cargo.toml) contains ten crates and builds two executables, `c6529` and `client-signer`. There are three ways to use the implementation.
+An application can link the Rust libraries it needs or run one of the two programs in the [Cargo workspace](Cargo.toml). The application owns the user interface and decides which profile, Waves and data sources to use.
 
 | Interface | Execution model | Scope |
 | --- | --- | --- |
@@ -37,7 +37,7 @@ The [Cargo workspace](Cargo.toml) contains ten crates and builds two executables
 | `c6529` commands | Each invocation runs one operation against a profile or file. | Staging account operations, sync, posting, local queries and content tools |
 | `c6529 serve` | A native host supervises a child process over authenticated loopback HTTP. | Three read-only endpoints for the Desktop host |
 
-The data paths below span the workspace. An application links the libraries it needs. For example, the command-line executable uses the Wave store and content verifier, while the encrypted message engine requires a separate Rust caller.
+The diagram shows how data flows through the libraries today. The relay speaks the client-relay protocol (CRP), which differs from the protocols in [6529 P2P](#p2p).
 
 ```mermaid
 flowchart LR
@@ -67,7 +67,7 @@ For signing, the caller sends a typed request to a separate process over authent
 
 ## Wave synchronization and event ordering
 
-A **Wave** is a conversation. A **drop** is a post in a Wave. The repository implements two representations of a conversation, with different ordering and persistence rules.
+A post in a Wave is called a **drop**. The service can return a drop as it looks now, whereas a signed event describes one action in its history. The two representations answer different questions.
 
 | Property | 6529 service records | Signed events |
 | --- | --- | --- |
@@ -84,15 +84,17 @@ The write path persists the request body and `client_drop_id` before submitting 
 
 ### Reconstructing state from events
 
-[`DeliveryManager`](crates/transport/src/manager.rs) accepts updates from the 6529 adapter and from relays speaking the client-relay protocol (CRP). A cursor identifies a source position. An event ID identifies the signed action. Several sources can therefore advance their cursors while contributing a single event.
+[`DeliveryManager`](crates/transport/src/manager.rs) tracks how far it has read from each source. If two relays deliver the same signed edit, the manager can advance both cursors while processing the edit once. The event ID identifies the edit wherever it arrives.
 
-The [verifier](crates/events/src/verify.rs) checks the event body, device signature and grant. The [merge rules](crates/events/src/merge.rs) determine the visible state. An author's removal takes precedence over edits. A reaction counts only if it applies to the displayed version. In v1 the reaction names the drop, so the client infers the version from event order. Clock skew makes that inference approximate near an edit.
+When an author signs two edits, both signatures can be valid. The [merge rules](crates/events/src/merge.rs) select the latest edit by claimed time, breaking ties by event ID. A removal by the author hides the entire post, including later edits. These rules give two devices the same result for the same events, even when they received them in opposite orders.
+
+There’s a further complication with reactions. If you endorse a post and its author rewrites it, your reaction belongs to the version you saw. A v1 reaction names only the drop, so Client infers the version from event order. [Clock skew can change that inference](docs/waves.md#event-ordering-and-materialization).
 
 ## Encrypted messaging
 
 [`client-mls`](crates/mls) compiles the OpenMLS device implementation shared with the web client. [`client-e2ee`](crates/e2ee) manages device enrollment, trust, group membership, the message log and encrypted history backups. The application drives a synchronous engine per profile.
 
-The delivery service orders competing membership changes. The first commit accepted for an epoch wins. Before submission, the client persists its pending commit. If the response is lost, the client resolves the outcome from the group log. The local store checkpoints the MLS state and derived conversation records in one transaction.
+The current engine relies on a delivery service to order competing changes to group membership. When two devices propose a change for the same epoch, the first commit the service accepts wins. A device saves its pending commit before sending it so that it can recover the outcome from the group log if it loses the reply.
 
 A history backup excludes live MLS state and device keys. Restoring a backup can recover readable history before a replacement device joins the group. The [message protocol guide](docs/mls.md) describes the transition and the interoperability tests between native Rust and two pinned WebAssembly builds.
 
@@ -104,11 +106,7 @@ A caller that already knows the expected identifier can change gateways without 
 
 ## Integration into 6529
 
-Today, Desktop, Mobile and Web rely on the 6529 API to read and post drops. The goal is for the members of a Wave to run their own network and exchange messages without going through that API.
-
-To do that, each device needs to keep its own history, verify who wrote each drop and check that the author had permission to post in the Wave. The devices also have to agree on how to interpret that history, even when they receive events in different orders.
-
-If your phone receives an edit before the original drop, for example, it still has to work out which reactions apply to the edited text. We want all three applications to use the same Rust code in Client to make that decision.
+Desktop, Mobile and Web still use the 6529 API to read and post drops. We want all three to use the same rules for verifying and combining events, even though each has a different way to run Rust code.
 
 ### Desktop
 
@@ -148,7 +146,15 @@ cargo run --locked -p client-signer -- --version
 
 A local build with no embedded revision prints `c6529 0.1.0` and `client-signer 0.1.0`.
 
-### 2. Exercise the Desktop connection
+### 2. Reconstruct a drop from events in either order
+
+```sh
+cargo test --locked -p client-events --test interim_v1_vectors merge_scenarios
+```
+
+In the first [test case](crates/events/tests/vectors/merge-v1/scenarios.json), two people react to a drop. The author edits it and one of the readers reacts again. Only the reaction to the new text counts. The [test](crates/events/tests/interim_v1_vectors.rs) reverses the input and checks that the same edit and reaction win. You can run it without a server or relay.
+
+### 3. Exercise the Desktop connection
 
 ```sh
 cargo test --locked -p client-cli --test serve
@@ -156,7 +162,7 @@ cargo test --locked -p client-cli --test serve
 
 The [process tests](crates/cli/tests/serve.rs) launch a real child with a temporary profile, call all three endpoints and check shutdown. This is the simplest way to observe the contract without handling a credential. **Keep the server's startup line private.** It contains the token for that process.
 
-### 3. Compute a content address offline
+### 4. Compute a content address offline
 
 ```sh
 cargo run --locked -p client-cli -- cid crates/content/tests/vectors/kubo/car/hello-v0.car --shape r17
@@ -191,8 +197,9 @@ Use synthetic data and disposable profiles for development. Account commands use
 
 ## Implementation limits
 
+- **Wave membership.** The [event verifier](crates/events/src/verify.rs) checks a device’s signature and grant. To run a Wave independently, members also need a way to agree on who can participate and how to handle posts sent around a membership change.
 - **Persistence across restarts.** The [SQLite transport sink](crates/transport/src/sink.rs) stores service drops. It has no signed event table. A host that needs a durable relay log must supply an implementation of [`EventSink` and `SyncIndex`](crates/transport/src/ports.rs) that persists those events.
-- **Cross-source ordering.** A relay cursor describes a position in one stream. The merge rules produce a deterministic view of the same set of valid events. They cannot establish that two replicas received the same set.
+- **References between events.** Signed edits, deletions and reactions in v1 refer to a drop ID that the service assigns. A Wave that runs without the service needs an identifier its members can use from the moment someone creates a post.
 - **Application integration.** The CLI and the embedded Rust libraries have different capabilities. In particular, [`client-cli`](crates/cli/Cargo.toml) does not link the encrypted message engine. Using that engine requires a Rust caller that provides its dependencies and schedules synchronization.
 
 ## Repository guide

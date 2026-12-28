@@ -1,8 +1,21 @@
 # Processes, state and trust
 
-The workspace separates the host process, the replication libraries and the signing process. The distinction matters at link time. [`client-cli`](../crates/cli/Cargo.toml) depends on `client-core`, `client-codec`, `client-content` and `client-serve`. A deployment that packages only the command-line programs does not expose the full Rust API.
+Under the [6529 P2P proposal](https://github.com/6529-Collections/6529-p2p/blob/main/docs/6529-integration.md), Wave members choose who carries their messages. For that choice to matter, a device has to be able to change relays and still recognize the authors, recover missing posts and pick up where it left off.
+
+## What still depends on a service
+
+| Operation | What Client does on the device today | What it still needs |
+| --- | --- | --- |
+| [Read a Wave](waves.md) | Saves drops in SQLite and identifies gaps in the local history. | The 6529 API assigns serial numbers and supplies the pages that fill those gaps. |
+| [Interpret a signed edit](waves.md#event-ordering-and-materialization) | Checks the signature and device grant, then applies the edit rules to the available events. | The current event format uses a drop ID assigned by the service. The application must also supply evidence of authorization and revocations. |
+| [Identify a device](mls.md#enroll-a-device) | Checks the grant linking a device to a wallet and remembers the wallets it trusts for a profile. | The initial association between a wallet and a profile comes from the device directory. |
+| [Change an encrypted group](mls.md#commit-ordering-and-recovery) | Saves a proposed membership change and processes the commit that wins. | The delivery service decides which competing commit it accepts first and maintains the group log. |
+
+Consider a device that was offline when the group removed a member. It can still verify that person’s signatures when it reconnects. To decide which posts to accept, it also needs the membership change and a rule for posts written before the removal but delivered afterwards.
 
 ## Choose the entry point
+
+A host chooses which libraries to link and which processes to start. [`client-cli`](../crates/cli/Cargo.toml) depends on `client-core`, `client-codec`, `client-content` and `client-serve`. Packaging the two executables alone leaves out the relay adapter and the encrypted message engine.
 
 | Task | Entry point | Who controls the work? |
 | --- | --- | --- |
@@ -53,7 +66,8 @@ Scope profile directories to the active account. Reusing a directory across acco
 | State | Owner and lifetime | What a host must consider |
 | --- | --- | --- |
 | Loopback credential | The server generates one on each start. Its parent reads it from a pipe. | Discard the credential and address together when the process exits. |
-| Wave history and pending sends | [SQLite store](../crates/core/src/store.rs) in the selected profile | After an interruption, check for a pending post before creating another one. |
+| Wave history and pending sends through the API | [SQLite store](../crates/core/src/store.rs) in the selected profile | After an interruption, check for a pending post before creating another one. |
+| Signed events from relays | The [reference sink](../crates/transport/src/sink.rs) holds events in memory. The delivery manager also keeps its cursors and outgoing events in memory. | A host that needs to recover after a restart must persist this state. See [what survives a restart](waves.md#persistence-boundary). |
 | Content | [Per-profile cache](../crates/content/src/cache.rs) with an index and object files | Recheck bytes on read. Keep eviction separate from deleting a drop. |
 | Signing material | [Signer key store](../crates/signer/src/keystore.rs) | Bind requests to the intended profile and device. Protect the operating system session. |
 | Encrypted conversation state | [Message store](../crates/e2ee/src/store.rs) and its [local encryption layer](../crates/e2ee/src/at_rest.rs) | Persist a consistent checkpoint. A history backup omits live group state. |

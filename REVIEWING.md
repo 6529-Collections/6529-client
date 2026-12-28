@@ -10,6 +10,7 @@ Start with the behavior the pull request claims to change. Trace one successful 
 | Signing | What does the user authorize? Does changing the active account or device change the decision? | [Decoder](crates/signer/src/decode.rs) and [refusals](crates/signer/tests/decode_and_refuse.rs) |
 | Wave history | Can two deliveries create two posts? What happens if the reply arrives after the live update? | [Outbox example](docs/waves.md#one-post-two-ways-to-confirm-it) and [delivery tests](crates/transport/tests/conformance.rs) |
 | Events | Which version did a reaction endorse? Can an older copy replace a deletion? | [Merge rules](crates/events/src/merge.rs) and [local store](crates/core/src/store.rs) |
+| Peer delivery | Which decisions still require a hosted service? After a change of relay, what survives a restart? | [Service dependencies](docs/architecture.md#what-still-depends-on-a-service) and [proposed integration checks](docs/testing.md#testing-independence-from-a-provider) |
 | Private messages | Can an older web device still read a message? Which state survives enrollment or recovery? | [Web tests](docs/mls.md#test-both-directions) and [backup cases](crates/e2ee/tests/backup.rs) |
 | Content | Where did the expected identifier come from? Does the check cover the object named by the reference? | [Verification paths](docs/content.md#source-verification) |
 | Dependencies | What changed in the resolved graph? Which versions still require audit? | [Dependency policy](docs/dependencies.md) and [third-party notices](THIRD_PARTY.md) |

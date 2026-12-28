@@ -1,6 +1,8 @@
 # Wave delivery and recovery
 
-The service API exposes mutable posts, called drops, within a conversation, called a Wave. The relay protocol carries signed events. These representations have different identities, cursors and storage contracts. A client that receives both can use a receipt to associate an event with the service drop it produced.
+A Wave is a conversation and a drop is a post in it. The 6529 API returns the current revision of a drop. Given the signed events behind that revision and the grants to verify them, Client can work out which edit to show and which reactions still count.
+
+The distinction matters when a device changes relays. It can use an event ID to recognize an edit it has already seen, but it cannot ask the new relay to resume at the old relay’s cursor.
 
 ## One post, two ways to confirm it
 
@@ -40,15 +42,17 @@ A [syncer](../crates/core/src/sync.rs) starts with the newest page. It uses `FIN
 
 ## Delivery from several sources
 
-The [transport interfaces](../crates/transport/src/ports.rs) separate a source of updates from the store receiving them. The [legacy adapter](../crates/transport/src/legacy.rs) translates REST and WebSocket activity into signals. The [relay adapter](../crates/transport/src/relay.rs) speaks a relay protocol over WebSocket.
+Client currently has two [transport adapters](../crates/transport/src/ports.rs). The [6529 adapter](../crates/transport/src/legacy.rs) reads service records through REST and WebSocket. The [relay adapter](../crates/transport/src/relay.rs) exchanges signed events using the client-relay protocol (CRP) over WebSocket. Neither implements the [peer and mailbox protocols proposed for 6529](https://github.com/6529-Collections/6529-p2p/blob/main/docs/6529-integration.md).
 
 The [delivery manager](../crates/transport/src/manager.rs) keeps a cursor per source and Wave. It can resume a stream at that source's position. If a source reports a gap, requests a resync or cannot replay from the cursor, the manager turns to history. A cursor from one relay has no meaning at a different relay.
 
-Two sources can deliver the same event. The manager tracks event identifiers and versions of service drops. A receipt can connect an event identifier to the service drop it became. This lets the client recognize two representations of one action. The count of sources that delivered an item describes coverage. It cannot establish authorship.
+The manager recognizes a signed event by its ID and a service drop by its ID and revision. A receipt can link an event to the service drop it produced. Even when several relays agree on the contents of an event, Client checks the author’s signature and the grant for the signing device.
 
 ## Event ordering and materialization
 
-The [event verifier](../crates/events/src/verify.rs) checks the signed event before the [merge rules](../crates/events/src/merge.rs) interpret it. In the interim v1 format, edits, removals and reactions refer to the service's drop identifier.
+The [event verifier](../crates/events/src/verify.rs) checks the event against a device grant. The [delivery manager](../crates/transport/src/manager.rs) also checks for revocations its rights source knows about. Deciding whether the author was entitled to participate in a particular Wave requires the Wave’s membership history as well.
+
+The [merge rules](../crates/events/src/merge.rs) below apply to the interim v1 format. In this format, edits, removals and reactions refer to a drop by the identifier assigned by the 6529 service. Peers that create drops independently need a way to agree on those references without waiting for the service.
 
 | Operation | v1 resolution rule |
 | --- | --- |
@@ -61,6 +65,12 @@ An edit invalidates earlier endorsements. A v1 reaction carries no explicit vers
 ## Persistence boundary
 
 [`MemorySink`](../crates/transport/src/sink.rs) indexes signed events by Wave and the pair of claimed time and event ID. `StoreSink` delegates service records to the SQLite store. For signed event envelopes its `put` method returns false and its `events_in` query returns an empty vector. The manager also holds its own cursors and signed-event outbox in memory. The service outbox described above has a separate persistence model.
+
+## What a change of relay would require
+
+Suppose a phone accepts a drop directly from its author but disconnects before the author receives a receipt. The author retries through a mailbox. By the time the phone downloads the second copy, the app has restarted.
+
+The phone needs to recognize the original operation, check whether the retry is still authorized and return the earlier result without applying the drop twice. The [P2P integration plan](https://github.com/6529-Collections/6529-p2p/blob/main/docs/6529-integration.md) proposes saving the message, receipt and any resulting encrypted group state together. The in-memory record above would disappear on restart, so the current conformance suite can only demonstrate part of this behavior.
 
 ## Reproduce the failure cases
 

@@ -1,6 +1,6 @@
 # Testing 6529 Client
 
-Use a focused test to reproduce a behavior, then run the workspace checks before opening a pull request. The first two [getting started examples](../README.md#build-and-try-it) build the executables and start the local server with a temporary profile. They require no account.
+The [README examples](../README.md#build-and-try-it) build both programs, reconstruct a drop from events, exercise the Desktop connection and compute a content address. You can run all four without an account. For a change to one of the libraries, choose a focused test below before running the whole workspace.
 
 ## Choose a test
 
@@ -15,6 +15,18 @@ Use a focused test to reproduce a behavior, then run the workspace checks before
 | Shared message code | [Native and web checks](mls.md#test-both-directions) | Require Node so a missing runtime cannot silently omit a peer. |
 | Media and storage | [Content tests](content.md#what-to-test) | Match the expected reference and detect changed bytes on disk. |
 | SQLite bindings | `cargo test --locked -p client-core --test sqlite_version` | Check the library the test loads against the required version. |
+
+## Testing independence from a provider
+
+The [event tests](../crates/events/tests/interim_v1_vectors.rs) replay each merge scenario in reverse order. The [transport tests](../crates/transport/tests/conformance.rs) use mock relays and a fake 6529 service to check duplicate delivery, verification and recovery from an expired cursor. Both suites can pass while an application still depends on a hosted service for enrollment or history.
+
+The [P2P integration plan](https://github.com/6529-Collections/6529-p2p/blob/main/docs/6529-integration.md) calls for a stronger experiment once the applications support peer delivery. These are proposed acceptance criteria for that integration.
+
+1. Use two synthetic devices and a test Wave. Record which services introduce the devices, establish membership, deliver messages and retain history.
+2. Replace the relay with one the participants run. [Retry an interrupted send](waves.md#what-a-change-of-relay-would-require) after a restart and check that the recipient has one copy and the sender has a receipt.
+3. Disconnect the hosted services, restart both devices and try another exchange. Record separately whether existing members can communicate, a new device can join and a removed device stays excluded.
+
+An established conversation can continue on cached state even when its members have lost the ability to admit or remove anyone. Report those results separately.
 
 ## Prepare the web fixtures
 

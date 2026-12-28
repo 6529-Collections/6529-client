@@ -1,12 +1,14 @@
 # Encrypted messaging and device state
 
-The message engine maintains two kinds of state per profile. Conversation history records messages and notices that the device has already processed. Live MLS state determines which group epochs the device can participate in. The recovery protocol restores history independently of group membership.
+A device can hold the entire history of an encrypted conversation and still lack the keys to read the next message. Client therefore stores readable history separately from the live Messaging Layer Security (MLS) state that lets a device participate in the group.
 
 ## What the two crates do
 
-[`client-mls`](../crates/mls/src/lib.rs) runs the shared OpenMLS device. Messaging Layer Security (MLS) gives each group a sequence of states called **epochs**. Membership changes take effect through commits. A Welcome brings a new member into the group.
+[`client-mls`](../crates/mls/src/lib.rs) runs the shared OpenMLS device. MLS divides the life of a group into **epochs**. A commit moves the group into a new epoch and can change its membership. A Welcome gives a new member the information it needs to join.
 
 [`client-e2ee`](../crates/e2ee/src/engine.rs) manages enrollment, the device directory, trust decisions, delivery, history and recovery. A Rust caller owns the engine for a profile and schedules sync and maintenance. Starting the [Desktop server](serve.md) alone leaves those operations idle.
+
+The current engine depends on a directory to find devices and on a delivery service to order membership changes. In the [proposed peer network](https://github.com/6529-Collections/6529-p2p/blob/main/docs/6529-integration.md), a relay can hold ciphertext for an offline member without receiving that member’s keys. A group that wants to run independently still needs to agree on which devices belong to it and how to resolve competing changes.
 
 ## Enroll a device
 

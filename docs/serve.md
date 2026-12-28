@@ -1,6 +1,8 @@
 # The Desktop loopback API
 
-A native application uses `c6529 serve` to check the engine it started. Version 1 has three read-only operations. You can check health, identify the build and learn whether the selected profile has a store file. Account access, signing, Wave sync and message contents fall outside this contract.
+The API described here connects a native host to the copy of Client running on the same machine. Desktop uses `c6529 serve` to check that process, identify its build and find out whether a profile has a store file. These are the only three operations in version 1.
+
+Desktop still uses the hosted 6529 API for Wave data. The [proposal to read local history](../README.md#desktop) would require new operations on this loopback connection. Starting the server today leaves Wave synchronization, signing and peer connections to other code.
 
 ## Run a complete session
 
