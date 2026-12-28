@@ -18,7 +18,7 @@ The [README examples](../README.md#build-and-try-it) build both programs, recons
 
 ## Testing independence from a provider
 
-The [event tests](../crates/events/tests/interim_v1_vectors.rs) replay each merge scenario in reverse order. The [transport tests](../crates/transport/tests/conformance.rs) use mock relays and a fake 6529 service to check duplicate delivery, verification and recovery from an expired cursor. Both suites can pass while an application still depends on a hosted service for enrollment or history.
+The [event tests](../crates/events/tests/interim_v1_vectors.rs) replay each merge scenario in reverse order. The [order tests](../crates/events/tests/merge_orders.rs) try every order of short generated conversations. The [transport tests](../crates/transport/tests/conformance.rs) use mock relays and a fake 6529 service to check duplicate delivery, verification and recovery from an expired cursor. These suites can pass while an application still depends on a hosted service for enrollment or history.
 
 The [P2P integration plan](https://github.com/6529-Collections/6529-p2p/blob/main/docs/6529-integration.md) calls for a stronger experiment once the applications support peer delivery. These are proposed acceptance criteria for that integration.
 
