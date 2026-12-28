@@ -21,7 +21,9 @@ A grant connects a wallet to a device. The delivery service associates the devic
 
 Two devices can propose membership changes for the same group epoch. The delivery service accepts the first commit for that epoch. The [submitting device](../crates/e2ee/src/commit.rs) checkpoints its pending commit before sending it. On acceptance it merges the commit locally. On an explicit refusal it discards the pending state.
 
-A network failure leaves the outcome unknown. The device retains the pending commit and [compares it with the group log](../crates/e2ee/src/process.rs). If the log contains its own commit, it merges that commit. If another commit won the epoch, the device discards its proposal and processes the winning entry. The [group tests](../crates/e2ee/tests/groups.rs) cover competing commits and retry.
+If the connection fails before the response arrives, the device keeps its pending commit until it can [check the group log](../crates/e2ee/src/process.rs). It merges its own commit if it finds it there. If another commit won the epoch, the device discards its proposal and processes the winning entry.
+
+A third outcome is possible when the device reaches the end of the log. If the server still reports the epoch of the pending commit, the service never added that commit to the log. The device discards it in `catch_up_group`. The [group tests](../crates/e2ee/tests/groups.rs) cover competing commits and retry.
 
 ## Save a consistent state
 
