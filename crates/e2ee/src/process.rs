@@ -179,7 +179,7 @@ impl Engine {
         let members_before = member_refs(&rt.record);
         if !sender_ok {
             self.mls()?.reject_staged(&g)?;
-            self.mark_invalid(rt, "bad-sender-leaf", false);
+            self.mark_invalid(rt, "bad-sender-leaf", false)?;
             return Ok(());
         }
         let is_required = |k: &str| required.contains(k);
@@ -196,7 +196,7 @@ impl Engine {
         });
         if let Validation::Invalid { reason, split_view } = validation {
             self.mls()?.reject_staged(&g)?;
-            self.mark_invalid(rt, reason, split_view);
+            self.mark_invalid(rt, reason, split_view)?;
             return Ok(());
         }
         let summary = self.mls()?.accept_staged(&g)?;
@@ -300,7 +300,7 @@ impl Engine {
             return Ok(()); // Already applied (our own commit, or a replay).
         }
         if item.epoch > rt.record.epoch {
-            self.mark_invalid(rt, "epoch-gap", false);
+            self.mark_invalid(rt, "epoch-gap", false)?;
             return Ok(());
         }
         if item.kind == Some(EntryKind::Commit) && self.resolve_pending_from_log(rt, item)? {
@@ -314,7 +314,7 @@ impl Engine {
             Ok(r) => r,
             Err(_) => {
                 if item.kind == Some(EntryKind::Commit) {
-                    self.mark_invalid(rt, "mls-process", false);
+                    self.mark_invalid(rt, "mls-process", false)?;
                 }
                 return Ok(());
             }
@@ -340,6 +340,19 @@ impl Engine {
             apply_own(rt, payload, profile, &own);
         });
         Ok(())
+    }
+
+    /// Applies this device's own changes below `seq` that the log no longer
+    /// has (pruned before they were read back), at their place in the order.
+    pub(crate) fn apply_skipped(&mut self, rt: &mut GroupRuntime, seq: u64) -> Result<bool> {
+        let later = rt.record.sent_changes.split_off(&seq);
+        let skipped = std::mem::replace(&mut rt.record.sent_changes, later);
+        let before = rt.record.sent_seqs.len();
+        rt.record.sent_seqs.retain(|s| *s >= seq);
+        for payload in skipped.values() {
+            self.apply_own_at_seq(rt, payload)?;
+        }
+        Ok(!skipped.is_empty() || rt.record.sent_seqs.len() != before)
     }
 
     /// A message this device sent itself, recognized by its ciphertext.

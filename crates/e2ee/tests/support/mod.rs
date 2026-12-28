@@ -83,6 +83,8 @@ pub struct State {
     pub attachments: bool,
     /// Message sends fail as if the network were down.
     pub sends_offline: bool,
+    /// Answers for the next sends that reach the service: true refuses.
+    pub refuse_sends: std::collections::VecDeque<bool>,
     /// How many sends actually came back `offline`.
     pub offline_hits: usize,
     /// Encrypted attachments by blob id.
@@ -759,6 +761,9 @@ impl E2eeApi for FakeApi {
                 s.offline_hits += 1;
                 return Err(ApiError::new(0, None, "offline"));
             }
+        }
+        if self.ds.state.lock().unwrap().refuse_sends.pop_front() == Some(true) {
+            return Err(err(400, "E2EE_BAD_REQUEST"));
         }
         self.own_device(&self.ds.state.lock().unwrap(), &body.sender_device_key)?;
         let out = parse(self.group(GroupCall::Send(group.into(), body.clone()))?)?;

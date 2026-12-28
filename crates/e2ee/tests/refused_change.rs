@@ -49,13 +49,14 @@ fn a_refused_edit_is_undone() {
 }
 
 #[test]
-fn an_edit_too_large_for_the_service_is_undone() {
+fn an_edit_over_the_text_limit_fails_and_changes_nothing() {
     let (_w, mut a, mut b, g, id) = world();
-    let _ = a.engine.edit(&g, &id, &"x".repeat(400_000));
+    assert!(a.engine.edit(&g, &id, &"x".repeat(400_000)).is_err());
+    assert_eq!(message(&a.engine, &g, &id).text, "original");
     a.engine.sync().unwrap();
     b.engine.sync().unwrap();
+    assert_eq!(message(&a.engine, &g, &id).text, "original");
     assert_eq!(message(&b.engine, &g, &id).text, "original");
-    assert_eq!(message(&a.engine, &g, &id).text.len(), "original".len());
 }
 
 #[test]

@@ -4,7 +4,7 @@
 
 use crate::engine::GroupRuntime;
 use crate::payload::{Payload, PayloadBody};
-use crate::records::{MessageKind, SignedVersion, StoredMessage};
+use crate::records::{MessageKind, SignedVersion, StoredGroup, StoredMessage};
 use std::collections::BTreeMap;
 
 /// Where a payload came from.
@@ -235,6 +235,34 @@ pub fn at_log(
     for payload in &ahead {
         apply_own(rt, payload, profile, device_key);
     }
+}
+
+/// The messages this device's own changes are ahead of, with only the changes
+/// the service accepted: queued ones may still be refused.
+pub fn accepted(
+    record: &StoredGroup,
+    profile: &str,
+    device_key: &str,
+) -> BTreeMap<String, StoredMessage> {
+    if record.settled.is_empty() {
+        return BTreeMap::new();
+    }
+    let mut rt = GroupRuntime::new(record.clone());
+    rt.messages = std::mem::take(&mut rt.record.settled);
+    for payload in record.sent_changes.values() {
+        apply_own(&mut rt, payload, profile, device_key);
+    }
+    rt.messages
+}
+
+/// The log is not read any further: accepted changes stay, queued ones are
+/// undone, and no earlier copy of a message is kept.
+pub fn settle_all(rt: &mut GroupRuntime, profile: &str, device_key: &str) {
+    for m in accepted(&rt.record, profile, device_key).into_values() {
+        rt.put_message(m);
+    }
+    rt.record.sent_changes.clear();
+    rt.record.settled.clear();
 }
 
 #[cfg(test)]
