@@ -42,7 +42,7 @@ pub fn refresh_wave(
 }
 ```
 
-`catch_up` starts with the newest page for an empty store. For an existing store it requests newer records from the highest covered serial. `repair_gaps` fills holes between covered intervals. Earlier history requires an explicit `backfill` call. A successful refresh therefore says nothing about the age of the oldest locally available record.
+`catch_up` starts with the newest page for an empty store. For an existing store it requests newer records from the highest covered serial. `repair_gaps` attempts to join the covered intervals. Check `store.coverage(wave)` after the call to identify any [remaining gaps](waves.md#a-gap-is-a-question-about-one-wave). Earlier history requires an explicit `backfill` call.
 
 The two calls do not share a transaction. If repair fails after catch-up, the first pass can already have modified the store. On retry, derive the next request from the persisted coverage. See [Wave synchronization](waves.md) for the ordering and reconciliation rules.
 

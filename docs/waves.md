@@ -36,6 +36,8 @@ Serial numbers span Waves. Suppose your local copy covers a Wave up to serial 10
 
 A [syncer](../crates/core/src/sync.rs) starts with the newest page. It uses `FIND_NEWER` above the newest covered range to catch up and `FIND_OLDER` below the oldest range to backfill. When two ranges leave a gap, the repair pass fetches pages between them. A range describes the surviving drops returned for that Wave. A missing integer in the global sequence is insufficient evidence of a missing drop.
 
+`Report.gaps_repaired` counts repair attempts. The syncer increments it before checking whether the number of ranges decreased. If the number stays the same, the call returns successfully with a gap still present. For example, a reply containing only serial 103 can extend the lower range to 103 while leaving 105 separate. Read [`Store::coverage`](../crates/core/src/store.rs) to determine which intervals actually joined.
+
 ## Delivery from several sources
 
 The [transport interfaces](../crates/transport/src/ports.rs) separate a source of updates from the store receiving them. The [legacy adapter](../crates/transport/src/legacy.rs) translates REST and WebSocket activity into signals. The [relay adapter](../crates/transport/src/relay.rs) speaks a relay protocol over WebSocket.
