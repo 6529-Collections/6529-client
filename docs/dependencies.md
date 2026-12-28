@@ -1,4 +1,15 @@
-# Dependencies
+# Dependencies and audit coverage
+
+Changing a Rust dependency can affect the CLI, signer, shared message device or several of them at once. Start with the package table, then compare the [native lockfile](../Cargo.lock) with the [web device lockfile](../vendor/mls-wasm/Cargo.lock). The native build resolves the workspace graph.
+
+## Review a version change
+
+1. Identify the crates and features that use the package. Check the [distribution notes](../THIRD_PARTY.md#cargo-dependencies) for the target you ship.
+2. Review the manifest change and every resulting lockfile change. If you update shared MLS code, [verify the upstream files](../vendor/PROVENANCE.md) and run both web builds.
+3. Run the [policy checks](../CONTRIBUTING.md#run-the-checks). Compare new audit exemptions with the previous version and record which reviews still apply.
+4. Exercise the behavior that depends on the package. In particular, a successful compilation does not establish that a store written by the previous build still opens.
+
+## Direct dependencies
 
 Direct registry dependencies use exact versions. Commit the workspace lockfile and review changes to indirect dependencies. The [vendor pins](../vendor/PROVENANCE.md) cover the local MLS device. The [license policy](../deny.toml) checks the registry graph.
 
@@ -30,11 +41,19 @@ Direct registry dependencies use exact versions. Commit the workspace lockfile a
 
 The [parity tests](../crates/mls/tests/lock_parity.rs) compare the native graph with the web device lock. They require the reviewed updates to the SQLite, collection, JSON, serialization, pinning and curve dependencies and the signer’s version of ctutils. Keep the stable toolchain and version bounds for the legacy curve dependency. The exact differences and reasons live in the tests.
 
+Run the parity test after resolving the workspace. A difference needs an explanation even when both sides build successfully.
+
+```sh
+cargo test --locked -p client-mls --test lock_parity
+```
+
 ## SQLite
 
 The Wave store, content index and encrypted device store use rusqlite 0.41.1. The workspace locks libsqlite3-sys 0.39.1, which bundles SQLite 3.54.1. A [runtime check](../crates/core/tests/sqlite_version.rs) requires SQLite 3.54.0 or later for [RUSTSEC-2026-0459](https://rustsec.org/advisories/RUSTSEC-2026-0459.html).
 
 The web device uses OpenMLS memory storage. Cargo also resolves the optional OpenMLS SQLite provider, which requires an older native SQLite library. The [workspace patch](../Cargo.toml) substitutes a [build guard](../compat/no-openmls-sqlite/lib.rs) for that unused provider. It contains no storage code and stops compilation if a feature enables it. Remove the patch and its directory when the pinned device supports a compatible SQLite version. Recheck the native graph, lock parity and both web builds then.
+
+Use `cargo test --locked -p client-core --test sqlite_version` to check the native runtime. That test checks the library version. A change to stored data also needs an upgrade test with an older fixture.
 
 ## Audit work
 

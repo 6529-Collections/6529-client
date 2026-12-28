@@ -1,4 +1,4 @@
-# Working on 6529 Core
+# Working on 6529 Client
 
 Read [Contributing](CONTRIBUTING.md) and [Security](SECURITY.md) before editing. Use the [review guide](REVIEWING.md) to choose tests. Run the documented checks. Follow the developer and technical guides in 6529 Writer 0.10.2.
 

@@ -1,0 +1,85 @@
+# Wave delivery and recovery
+
+A Wave is a conversation and a drop is a post in it. The 6529 API returns the current revision of a drop. Given the signed events behind that revision and the grants to verify them, Client can work out which edit to show and which reactions still count.
+
+The distinction matters when a device changes relays. It can use an event ID to recognize an edit it has already seen, but it cannot ask the new relay to resume at the old relay’s cursor.
+
+## One post, two ways to confirm it
+
+The [service outbox](../crates/core/src/outbox.rs) persists a serialized request and `client_drop_id` before submission. A connection loss between server acceptance and receipt of the HTTP response leaves the local operation pending. The live creation frame can settle the operation independently if it carries the same identifier.
+
+```mermaid
+sequenceDiagram
+    participant A as Client
+    participant O as Local outbox
+    participant W as Wave service
+    A->>O: Save body and client_drop_id
+    A->>W: Create drop with that identifier
+    W-->>A: Live creation frame with the same identifier
+    A->>O: Settle the pending post
+    W-->>A: Delayed create response for the same drop
+    A->>A: Keep one server copy
+```
+
+The create response can also arrive first. Sometimes the connection fails before either confirmation arrives. For a retry, preserve the exact body and identifier. Generating a fresh identifier makes the second request look like a new action.
+
+The server has a role in this guarantee. The client supports older services that reject the identifier and can fall back to requests that omit it. On that path, the service cannot use `client_drop_id` to recognize a retry. A timeout leaves the outcome uncertain.
+
+The [action state machine](../crates/core/src/lifecycle/mod.rs) calls server acceptance `submitted` and displays it as **Posted**. This describes the service's response. It says nothing about which readers have received the drop.
+
+## A gap is a question about one Wave
+
+Serial numbers span Waves. Suppose your local copy covers a Wave up to serial 100, and the next live drop has serial 105.
+
+| Previous serial in the frame | What you know | Next action |
+| --- | --- | --- |
+| 100 | This drop follows the last entry you have in this Wave. Other Waves can account for the jump. | Extend the known range. |
+| 103 | The sender refers to a predecessor beyond the range you have. | Keep the newer observation and request the missing stretch of history. |
+
+A [syncer](../crates/core/src/sync.rs) starts with the newest page. It uses `FIND_NEWER` above the newest covered range to catch up and `FIND_OLDER` below the oldest range to backfill. When two ranges leave a gap, the repair pass fetches pages between them. A range describes the surviving drops returned for that Wave. A missing integer in the global sequence is insufficient evidence of a missing drop.
+
+`Report.gaps_repaired` counts repair attempts. The syncer increments it before checking whether the number of ranges decreased. If the number stays the same, the call returns successfully with a gap still present. For example, a reply containing only serial 103 can extend the lower range to 103 while leaving 105 separate. Read [`Store::coverage`](../crates/core/src/store.rs) to determine which intervals actually joined.
+
+## Delivery from several sources
+
+Client currently has two [transport adapters](../crates/transport/src/ports.rs). The [6529 adapter](../crates/transport/src/legacy.rs) reads service records through REST and WebSocket. The [relay adapter](../crates/transport/src/relay.rs) exchanges signed events using the client-relay protocol (CRP) over WebSocket. Neither implements the [peer and mailbox protocols proposed for 6529](https://github.com/6529-Collections/6529-p2p/blob/main/docs/6529-integration.md).
+
+The [delivery manager](../crates/transport/src/manager.rs) keeps a cursor per source and Wave. It can resume a stream at that source's position. If a source reports a gap, requests a resync or cannot replay from the cursor, the manager turns to history. A cursor from one relay has no meaning at a different relay.
+
+The manager recognizes a signed event by its ID and a service drop by its ID and revision. A receipt can link an event to the service drop it produced. Even when several relays agree on the contents of an event, Client checks the author’s signature and the grant for the signing device.
+
+## Event ordering and materialization
+
+The [event verifier](../crates/events/src/verify.rs) checks the event against a device grant. The [delivery manager](../crates/transport/src/manager.rs) also checks for revocations its rights source knows about. Deciding whether the author was entitled to participate in a particular Wave requires the Wave’s membership history as well.
+
+The [merge rules](../crates/events/src/merge.rs) below apply to the interim v1 format. In this format, edits, removals and reactions refer to a drop by the identifier assigned by the 6529 service. Peers that create drops independently need a way to agree on those references without waiting for the service.
+
+| Operation | v1 resolution rule |
+| --- | --- |
+| Edit | Select the maximum of the original post and its author’s valid edits under the order `(claimedTime, eventId)`. |
+| Removal | An author tombstone hides the entire drop, including later edits. |
+| Reaction | Select the last reaction per principal and drop. Count it only if active and ordered after the displayed version. |
+
+An edit invalidates earlier endorsements. A v1 reaction carries no explicit version identifier, so an edit and a reaction from different clocks can be ordered differently from what the reacting user observed. The service's reaction state remains authoritative for this case.
+
+## Persistence boundary
+
+[`MemorySink`](../crates/transport/src/sink.rs) indexes signed events by Wave and the pair of claimed time and event ID. `StoreSink` delegates service records to the SQLite store. For signed event envelopes its `put` method returns false and its `events_in` query returns an empty vector. The manager also holds its own cursors and signed-event outbox in memory. The service outbox described above has a separate persistence model.
+
+## What a change of relay would require
+
+Suppose a phone accepts a drop directly from its author but disconnects before the author receives a receipt. The author retries through a mailbox. By the time the phone downloads the second copy, the app has restarted.
+
+The phone needs to recognize the original operation, check whether the retry is still authorized and return the earlier result without applying the drop twice. The [P2P integration plan](https://github.com/6529-Collections/6529-p2p/blob/main/docs/6529-integration.md) proposes saving the message, receipt and any resulting encrypted group state together. The in-memory record above would disappear on restart, so the current conformance suite can only demonstrate part of this behavior.
+
+## Reproduce the failure cases
+
+The [build prerequisites](../README.md#build-and-try-it) are enough for these checks. Run them from the repository root.
+
+```sh
+cargo test --locked -p client-core outbox
+cargo test --locked -p client-transport --test conformance
+cargo test --locked -p client-events --test interim_v1_vectors
+```
+
+Look for `retries_resend_the_identical_body` and `the_creation_frame_can_settle_first` in the first run. The [conformance suite](../crates/transport/tests/conformance.rs) tests recovery from an expired cursor with mock relays and exercises the service adapter against a fake server. It gives no estimate of live network latency.
