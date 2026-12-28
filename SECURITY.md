@@ -18,7 +18,7 @@ Use [Report a vulnerability](https://github.com/6529-Collections/6529-client/sec
 | Unexpected access to a local operation | Name the host and [API operation](docs/serve.md#requests-and-responses). |
 | A signer accepts a request the user did not intend | Describe the requested action, the prompt and the expected refusal using a synthetic identity. |
 | Incorrect message acceptance or loss of confidentiality | Identify the device transition, client versions and whether a restore occurred. |
-| A file differs from the expected content | Specify the reference type and the [verification path](docs/content.md#how-core-checks-each-source). |
+| A file differs from the expected content | Specify the reference type and the [verification path](docs/content.md#source-verification). |
 | A dependency affects an application | Identify the package version, build target and affected feature. |
 
 A source fix and an application release are separate steps. Compare the installed application's selected revision with the fixed source before relying on a change. The [build identification guide](docs/serve.md#identify-a-build) explains the limits of version information.

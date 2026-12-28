@@ -1,81 +1,111 @@
-# 6529 Core
+# 6529 Client
 
-6529 Core is the Rust engine for 6529 applications. The repository is called `6529-client`. It contains the code a device uses to keep a local copy of a conversation, check who signed a message, exchange encrypted messages and verify the files people share.
+6529 Client implements the replication and messaging protocols of the [6529 social network](https://6529.io) in Rust. Its libraries synchronize conversations into a local SQLite database, verify signed posts and edits, and exchange end-to-end encrypted messages across devices. A host application supplies the user interface and selects the accounts, conversations and data sources.
 
-A **Wave** is a shared conversation on 6529. A **drop** is a post in a Wave. Imagine sending a drop from a train as the connection disappears. Your screen still shows a pending post. Another reader sees it in the Wave. When you reconnect, how can your app tell whether it needs to send the drop again?
+The central design problem is that **a conversation is mutable even when every event in it is signed**. A post and an edit to that post can both have valid signatures. A client receiving the edit first must eventually display the same text as a client receiving the post first. Both clients must also agree on whether a reaction to the original text still counts after the edit.
 
-The Wave library saves the pending post and its identifier before sending it. The server can return that identifier in the reply or in a live update. Either can settle the pending post. On a server that supports this identifier, Core can retry the same request without creating a second drop. [Follow the post through the outbox](docs/waves.md#one-post-two-ways-to-confirm-it).
+The client therefore separates **delivery**, **verification** and **merge rules**. Two replicas with the same valid events can compute the same state even if different relays delivered those events in different orders. The harder problem is getting both replicas to see the same events. A signature can authenticate an edit. It cannot reveal that a relay withheld a later one.
 
-**What ships in Desktop today.** [6529 Desktop](https://github.com/6529-Collections/6529-desktop) starts `c6529 serve` and asks three questions over a local connection. Is the process healthy? Which build is running? Does this profile have a store file? The host API stops there. The example above describes the Rust library. Starting Desktop's engine does not sign you in, sync a Wave or start the signer.
+**Integration status.** The command-line client can read and post to the 6529 staging service. [6529 Desktop](https://github.com/6529-Collections/6529-desktop) currently runs the [web application](https://github.com/6529-Collections/6529-desktop/blob/main/web/README.md) for conversations. Its native integration uses a [read-only local API](docs/serve.md) for process health, build identification and profile status.
 
 ## Contents
 
 1. [System architecture](#system-architecture)
-2. [How a client reconstructs a Wave](#how-a-client-reconstructs-a-wave)
-3. [Private conversations](#private-conversations)
-4. [Files and content addresses](#files-and-content-addresses)
+2. [Wave synchronization and event ordering](#wave-synchronization-and-event-ordering)
+3. [Encrypted messaging](#encrypted-messaging)
+4. [Content addressing](#content-addressing)
 5. [Integration into 6529](#integration-into-6529)
 6. [Build and try it](#build-and-try-it)
-7. [Security and trust](#security-and-trust)
+7. [Trust assumptions](#trust-assumptions)
 8. [Testing and implementation status](#testing-and-implementation-status)
-9. [Open questions](#open-questions)
+9. [Implementation limits](#implementation-limits)
 10. [Repository guide](#repository-guide)
 11. [Contributing](#contributing)
 12. [License and attribution](#license-and-attribution)
 
 ## System architecture
 
-Core produces two executables. `c6529` runs the local server or a command you choose. `client-signer` holds signing keys and decides which requests it signs. The command you run determines which services and stores Core uses.
+The [Cargo workspace](Cargo.toml) contains ten crates and builds two executables, `c6529` and `client-signer`. There are three ways to use the implementation.
+
+| Interface | Execution model | Scope |
+| --- | --- | --- |
+| Rust libraries | The application owns the stores, adapters and scheduling loop. | Wave replication, event verification, transport, encrypted groups, media and backups |
+| `c6529` commands | Each invocation runs one operation against a profile or file. | Staging account operations, sync, posting, local queries and content tools |
+| `c6529 serve` | A native host supervises a child process over authenticated loopback HTTP. | Three read-only endpoints for the Desktop host |
+
+The data paths below span the workspace. An application links the libraries it needs. For example, the command-line executable uses the Wave store and content verifier, while the encrypted message engine requires a separate Rust caller.
 
 ```mermaid
 flowchart LR
-    D["6529 Desktop"] -->|"Local HTTP"| S["c6529 serve"]
-    S --> P["Profile status"]
-    C["Development CLI"] --> W["Wave sync and outbox"]
-    W <--> DB[("SQLite")]
-    W <--> A["Staging API"]
-    C --> K["client-signer"]
-    K --> OS["OS key store"]
-    C --> F["Content verification"]
-    F <--> G["Content services"]
-    H["Rust caller"] --> E["Message engine"]
-    E --> M["Shared MLS device"]
+    subgraph Sources
+        API["6529 REST and WebSocket"]
+        Relay["CRP relay"]
+        Delivery["Encrypted message service"]
+        Gateway["Content gateway"]
+    end
+    subgraph Client["Client libraries"]
+        Sync["Wave sync"]
+        Manager["DeliveryManager"]
+        Verify["Signed event verification"]
+        Engine["Message engine and MLS"]
+        Files["Content verification"]
+    end
+    API --> Sync --> Store[("Wave store")]
+    API --> Manager
+    Manager -->|"Service records"| Sink["EventSink"]
+    Relay --> Manager
+    Manager -->|"Events"| Verify --> Sink
+    Delivery <--> Engine --> State[("Encrypted checkpoints")]
+    Gateway --> Files --> Cache[("Object cache")]
 ```
 
-Read the diagram from left to right. Desktop talks only to the local server in this diagram. The other paths start from a development command or a Rust caller. For example, a Rust caller can drive the message engine directly. An HTTP caller cannot use the three Desktop endpoints to do that.
+For signing, the caller sends a typed request to a separate process over authenticated standard streams. [`client-signer`](crates/signer) decodes the request, checks it against signing policy and uses the selected key from the operating system key store. The [architecture guide](docs/architecture.md) covers the process boundary, threading model and ownership of persistent state.
 
-See the [architecture guide](docs/architecture.md) for process boundaries, state ownership and the distinction between local commands and network operations.
+## Wave synchronization and event ordering
 
-## How a client reconstructs a Wave
+A **Wave** is a conversation. A **drop** is a post in a Wave. The repository implements two representations of a conversation, with different ordering and persistence rules.
 
-On first sync, Core fetches a page of recent drops. It records which part of that Wave's history the page covers. Subsequent syncs fetch newer pages, and a reader scrolling back can request older ones.
+| Property | 6529 service records | Signed events |
+| --- | --- | --- |
+| Unit of replication | A drop and its current revision | A signed action such as a post, edit, removal or reaction |
+| Position | The service assigns a serial number. | Each transport maintains its own cursor. The v1 merge rules order valid events by claimed time and event ID. |
+| Reconciliation | Merge pages and live updates into SQLite. Reject stale revisions and retain deletion markers. | Verify grants and signatures, deduplicate events and apply the rules for each action. |
+| Persistence | The Wave store persists drops, covered ranges and pending posts. | The reference in-memory sink retains events. The SQLite adapter currently stores only service records. |
 
-A live connection can deliver a drop before a page containing the same drop arrives. It can also miss a whole stretch of conversation. Core uses the previous drop's serial number to decide whether a live update extends known history. Serial numbers span many Waves, so a jump from 100 to 105 alone cannot identify a gap.
+### Replicating service records
 
-In the signed event model, a delivery service carries a message and a device signs it. Core checks the signature and the authority granted to the device. It then applies rules for edits, deletion and reactions. [Wave delivery and recovery](docs/waves.md) walks through a missing range and an edit that changes which reactions count.
+[`Syncer`](crates/core/src/sync.rs) tracks the serial ranges covered by each local Wave. Serial numbers are global across Waves. If the last local drop has serial 100 and a new one has serial 105, the four intervening numbers can all belong to other Waves. A predecessor reference to 103 in the same Wave, however, identifies a gap. The client fetches history to repair it.
 
-## Private conversations
+The write path persists the request body and `client_drop_id` before submitting a post. Either the HTTP response or a live creation event can reconcile the pending row. Retries reuse the body and identifier. Duplicate suppression depends on server support for that identifier. See [delivery and recovery](docs/waves.md).
 
-A person can read the same conversation on several devices. Each participating device has its own identity and group state. Core shares the web client's implementation of **Messaging Layer Security (MLS)**, a protocol for exchanging encrypted messages as group membership changes.
+### Reconstructing state from events
 
-An encrypted history backup lets a reader recover earlier messages. A new device still has to enroll and establish the state it needs to participate. The distinction matters when you replace a phone or restore after a failure.
+[`DeliveryManager`](crates/transport/src/manager.rs) accepts updates from the 6529 adapter and from relays speaking the client-relay protocol (CRP). A cursor identifies a source position. An event ID identifies the signed action. Several sources can therefore advance their cursors while contributing a single event.
 
-The [interoperability guide](docs/mls.md) covers enrollment, recovery, changes to the group's cryptographic settings and the tests between Rust and the web implementation.
+The [verifier](crates/events/src/verify.rs) checks the event body, device signature and grant. The [merge rules](crates/events/src/merge.rs) determine the visible state. An author's removal takes precedence over edits. A reaction counts only if it applies to the displayed version. In v1 the reaction names the drop, so the client infers the version from event order. Clock skew makes that inference approximate near an edit.
 
-## Files and content addresses
+## Encrypted messaging
 
-A drop can refer to a file by its content. That lets a reader fetch the file from a different source and check it against the reference. Core can reconstruct an IPFS content identifier (CID) from bytes or verify a tree of blocks. It also checks supported Arweave transaction headers and payloads.
+[`client-mls`](crates/mls) compiles the OpenMLS device implementation shared with the web client. [`client-e2ee`](crates/e2ee) manages device enrollment, trust, group membership, the message log and encrypted history backups. The application drives a synchronous engine per profile.
 
-The content address answers whether the bytes match. Availability still depends on someone keeping and serving the file. The [content guide](docs/content.md) explains what a gateway, a cache and a pinning service each contribute.
+The delivery service orders competing membership changes. The first commit accepted for an epoch wins. Before submission, the client persists its pending commit. If the response is lost, the client resolves the outcome from the group log. The local store checkpoints the MLS state and derived conversation records in one transaction.
+
+A history backup excludes live MLS state and device keys. Restoring a backup can recover readable history before a replacement device joins the group. The [message protocol guide](docs/mls.md) describes the transition and the interoperability tests between native Rust and two pinned WebAssembly builds.
+
+## Content addressing
+
+[`client-content`](crates/content) retrieves and verifies objects referenced by messages. It checks raw IPFS blocks against their identifiers, walks UnixFS trees from an expected root and verifies supported Arweave transaction headers and payloads. The cache rechecks stored bytes on read.
+
+A caller that already knows the expected identifier can change gateways without changing the acceptance rule. The identifier alone says nothing about retention. The [content guide](docs/content.md) traces verification from the transport format to the decoded file.
 
 ## Integration into 6529
 
-| Project | Relationship to Core |
+| Project | Integration boundary |
 | --- | --- |
 | [Desktop](https://github.com/6529-Collections/6529-desktop) | Selects an [engine revision and version](https://github.com/6529-Collections/6529-desktop/blob/main/engine/ENGINE.pin). The native host owns the child process and its local connection. |
 | [Web](https://github.com/6529-Collections/6529seize-frontend) | Supplies the pinned MLS implementation, browser modules and fixtures used to check compatibility. |
 | [Mobile](https://github.com/6529-Collections/6529-mobile) | Runs the hosted website in Capacitor. The public [Mobile build guide](https://github.com/6529-Collections/6529-mobile/blob/main/README.md) describes the separate staging reader. |
-| [P2P](https://github.com/6529-Collections/6529-p2p) | Experiments with peer delivery. Core has its own relay adapter and tests. The Desktop host API has no peer delivery operation. |
+| [P2P](https://github.com/6529-Collections/6529-p2p) | Experiments with peer delivery. The Rust transport implements a separate relay protocol. The Desktop host API has no peer delivery operation. |
 
 An update here changes source. Check the revision bundled by an application before assuming that a change is available to its users.
 
@@ -109,16 +139,17 @@ cargo run --locked -p client-cli -- cid crates/content/tests/vectors/kubo/car/he
 
 The first output field is `bafkreiexnlptyjsqyzmb5rlhzlejlh3jdspltttsfz6orypnx6yzzgcfgq`. You addressed the 112 bytes of the archive itself. The archive also describes a file with [its own identifier](docs/content.md#two-identifiers-for-one-archive).
 
-## Security and trust
+## Trust assumptions
 
-| Question | What Core checks | What the caller still needs to decide |
+| Component | Locally verifiable property | External assumption |
 | --- | --- | --- |
-| Who can use the local API? | The server requires a per-start token and the expected host. It rejects browser request markers. | The parent must protect the pipes and the operating system account. |
-| What did a device sign? | The signer decodes supported requests and applies policy. Event verification checks the signed data and grant. | An application must show the user what an operation means and which account it affects. |
-| Did I receive the complete conversation? | The sync code tracks covered ranges and requests missing history. | A service can withhold data. A valid signature on one event cannot establish completeness. |
-| Can I recover a conversation? | The backup code checks the supplied recovery material and history chunks. | The user needs the recovery code and an available backup. A backup excludes the device's live group keys. |
+| Signed events | The event ID matches its canonical body and fields. The device signature and grant pass the verifier. | The client has the relevant authorization and revocation data. A contract wallet requires an Ethereum reader. |
+| Replication | The store rejects older revisions and prevents deleted drops from reappearing. | History coverage depends on the service returning the requested range. |
+| Device directory | A device grant links a wallet to a device key. | The initial association between a profile and its wallets depends on the directory. The client pins those wallets on first use. |
+| Content | The received bytes match a supported reference. | The caller has an authentic reference and at least one source retains the data. |
+| Local processes | The HTTP server authenticates its caller. The signer uses a separate authenticated session. | The host protects the pipes and the operating system account. |
 
-Use synthetic messages and disposable profiles for development. Account commands use staging. Content commands can contact public services or publish data. See [security reporting](SECURITY.md) before sharing diagnostic information.
+Use synthetic data and disposable profiles for development. Account commands use staging. Content commands can contact public services or publish data. Report sensitive issues through the [confidential reporting process](SECURITY.md).
 
 ## Testing and implementation status
 
@@ -133,13 +164,11 @@ Use synthetic messages and disposable profiles for development. Account commands
 
 [Continuous integration](.github/workflows/ci.yml) runs the workspace on Linux, macOS and Windows. The [testing guide](docs/testing.md) maps changes to focused checks and explains the optional network tests.
 
-## Open questions
+## Implementation limits
 
-- **Which operation belongs in the host API next?** Reading a Wave would require a profile selection rule, a way to show missing history and a decision about when to contact a service.
-- **What can readers trust while sources disagree?** A verified message can arrive before the service assigns it a position in the conversation. A client needs to explain which facts it has confirmed.
-- **How can an app explain recovery?** Users can read restored messages before they enroll a device to send replies. The interface needs to distinguish these states.
-
-These are design questions for [reviewers](REVIEWING.md). The [host contract](docs/serve.md) defines the operations available today.
+- **Persistence across restarts.** The [SQLite transport sink](crates/transport/src/sink.rs) stores service drops. It has no signed event table. A host that needs a durable relay log must supply an implementation of [`EventSink` and `SyncIndex`](crates/transport/src/ports.rs) that persists those events.
+- **Cross-source ordering.** A relay cursor describes a position in one stream. The merge rules produce a deterministic view of the same set of valid events. They cannot establish that two replicas received the same set.
+- **Application integration.** The CLI and the embedded Rust libraries have different capabilities. In particular, [`client-cli`](crates/cli/Cargo.toml) does not link the encrypted message engine. Using that engine requires a Rust caller that provides its dependencies and schedules synchronization.
 
 ## Repository guide
 
@@ -151,7 +180,7 @@ These are design questions for [reviewers](REVIEWING.md). The [host contract](do
 | Groups and private messages | [mls](crates/mls) and [e2ee](crates/e2ee) |
 | Content addressing and publishing | [content](crates/content) |
 
-The [documentation index](docs/README.md) has reading paths for application developers, contributors and reviewers.
+See the [documentation index](docs/README.md) for integration contracts, protocol behavior and test coverage.
 
 ## Contributing
 

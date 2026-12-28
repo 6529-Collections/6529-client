@@ -60,7 +60,7 @@ Health confirms that the process can answer this request. The status handler che
 
 ## Identify a build
 
-The package version, API version and source revision answer different questions. A packager can supply `C6529_BUILD_COMMIT` at build time. Use the full source commit for a release. Core accepts 7 to 40 lowercase hexadecimal digits. The CLI appends `+g` and up to 12 digits to its version string. The version endpoint returns the full supplied value in `commit`. The signer prints its package version alone.
+The package version, API version and source revision answer different questions. A packager can supply `C6529_BUILD_COMMIT` at build time. Use the full source commit for a release. The build accepts 7 to 40 lowercase hexadecimal digits. The CLI appends `+g` and up to 12 digits to its version string. The version endpoint returns the full supplied value in `commit`. The signer prints its package version alone.
 
 Compare the reported revision and package version with the [Desktop pin](https://github.com/6529-Collections/6529-desktop/blob/main/engine/ENGINE.pin) for the application release you are testing. A null revision means there is no embedded commit to compare. Build metadata is a declaration by the builder. The application's packaging process remains responsible for verifying the artifact.
 

@@ -1,6 +1,6 @@
-# 6529 Core documentation
+# 6529 Client documentation
 
-Start with the [project overview](../README.md) to see how 6529 applications use Core. For a first run, [build the two executables](../README.md#build-and-try-it) and try the local process and file examples. Both work without an account.
+Start with the [project overview](../README.md) to see the workspace architecture and application integrations. For a first run, [build the two executables](../README.md#build-and-try-it) and try the local process and file examples. Both work without an account.
 
 ## Choose a path
 

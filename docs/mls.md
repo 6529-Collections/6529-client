@@ -1,6 +1,6 @@
-# Private conversations across devices
+# Encrypted messaging and device state
 
-Alice reads a conversation on the website and enrolls a second device. Which messages appear? Can the device send a reply? These are separate questions. A history restore gives the reader earlier messages. Joining the group gives the new device the state it needs for future participation.
+The message engine maintains two kinds of state per profile. Conversation history records messages and notices that the device has already processed. Live MLS state determines which group epochs the device can participate in. The recovery protocol restores history independently of group membership.
 
 ## What the two crates do
 
@@ -15,7 +15,7 @@ Alice reads a conversation on the website and enrolls a second device. Which mes
 3. The inviting client [checks the claimed package](../crates/e2ee/src/claims.rs) and decides whether it trusts the device for the intended person.
 4. The group processes the membership change. The new device uses the Welcome to join.
 
-Why check trust separately? A grant connects a wallet to a device. The delivery service lists that device under a profile. The first time a client sees a person, it records which wallets signed their devices. On later encounters, a device signed by another wallet needs explicit approval. A contract wallet the client cannot check also needs a decision. The [trust rules](../crates/e2ee/src/trust.rs) describe this first-contact assumption.
+A grant connects a wallet to a device. The delivery service associates the device with a profile. The first time a client encounters a profile, it records which wallets signed the profile's devices. A device signed by a different wallet subsequently requires explicit approval. The same applies to a contract wallet the client cannot verify. The [trust rules](../crates/e2ee/src/trust.rs) describe this first-contact assumption.
 
 ## Save a consistent state
 

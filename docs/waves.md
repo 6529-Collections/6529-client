@@ -1,14 +1,14 @@
 # Wave delivery and recovery
 
-A reader opening a Wave wants to see a consistent conversation even if a page, a live update and a retry all describe the same post. The client needs to answer three questions independently. Which history has it fetched? Which action did a device sign? Which pending post did a server accept?
+The service API exposes mutable posts, called drops, within a conversation, called a Wave. The relay protocol carries signed events. These representations have different identities, cursors and storage contracts. A client that receives both can use a receipt to associate an event with the service drop it produced.
 
 ## One post, two ways to confirm it
 
-When Alice writes a drop, the client records the body and a new `client_drop_id` in its [outbox](../crates/core/src/outbox.rs) before making the request. The service accepts the drop, but the HTTP reply stalls.
+The [service outbox](../crates/core/src/outbox.rs) persists a serialized request and `client_drop_id` before submission. A connection loss between server acceptance and receipt of the HTTP response leaves the local operation pending. The live creation frame can settle the operation independently if it carries the same identifier.
 
 ```mermaid
 sequenceDiagram
-    participant A as Alice's client
+    participant A as Client
     participant O as Local outbox
     participant W as Wave service
     A->>O: Save body and client_drop_id
@@ -44,16 +44,21 @@ The [delivery manager](../crates/transport/src/manager.rs) keeps a cursor per so
 
 Two sources can deliver the same event. The manager tracks event identifiers and versions of service drops. A receipt can connect an event identifier to the service drop it became. This lets the client recognize two representations of one action. The count of sources that delivered an item describes coverage. It cannot establish authorship.
 
-## What happens to an edit?
+## Event ordering and materialization
 
 The [event verifier](../crates/events/src/verify.rs) checks the signed event before the [merge rules](../crates/events/src/merge.rs) interpret it. In the interim v1 format, edits, removals and reactions refer to the service's drop identifier.
 
-1. Alice publishes a drop and Bob reacts to it.
-2. Alice changes the text. Bob’s earlier reaction no longer counts as an endorsement of the new text.
-3. Bob reacts again. The client considers his latest reaction and its order relative to the edit.
-4. If Alice removes the drop, the author's removal takes precedence over her edits.
+| Operation | v1 resolution rule |
+| --- | --- |
+| Edit | Select the maximum of the original post and its author’s valid edits under the order `(claimedTime, eventId)`. |
+| Removal | An author tombstone hides the entire drop, including later edits. |
+| Reaction | Select the last reaction per principal and drop. Count it only if active and ordered after the displayed version. |
 
-A v1 reaction does not include the exact event identifier of the version Bob saw. The merge rules use claimed time and event identifier to order actions. Different device clocks can disagree near an edit. The service's reaction state remains authoritative for this case. The [event fixtures](../crates/events/tests/interim_v1_vectors.rs) give reviewers concrete inputs.
+An edit invalidates earlier endorsements. A v1 reaction carries no explicit version identifier, so an edit and a reaction from different clocks can be ordered differently from what the reacting user observed. The service's reaction state remains authoritative for this case.
+
+## Persistence boundary
+
+[`MemorySink`](../crates/transport/src/sink.rs) indexes signed events by Wave and the pair of claimed time and event ID. `StoreSink` delegates service records to the SQLite store. For signed event envelopes its `put` method returns false and its `events_in` query returns an empty vector. The manager also holds its own cursors and signed-event outbox in memory. The service outbox described above has a separate persistence model.
 
 ## Reproduce the failure cases
 

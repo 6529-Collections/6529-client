@@ -1,4 +1,4 @@
-# Testing 6529 Core
+# Testing 6529 Client
 
 Use a focused test to reproduce a behavior, then run the workspace checks before opening a pull request. The first two [getting started examples](../README.md#build-and-try-it) build the executables and start the local server with a temporary profile. They require no account.
 

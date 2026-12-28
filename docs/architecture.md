@@ -1,6 +1,6 @@
 # Processes, state and trust
 
-An application developer has two entry points into Core. A native host can launch the local server. A Rust program can call a library with a store, a transport or a device that it owns. The choice determines which data the program can read and which work it must schedule.
+The workspace separates the host process, the replication libraries and the signing process. The distinction matters at link time. [`client-cli`](../crates/cli/Cargo.toml) depends on `client-core`, `client-codec`, `client-content` and `client-serve`. A deployment that packages only the command-line programs does not expose the full Rust API.
 
 ## Choose the entry point
 
@@ -13,11 +13,42 @@ An application developer has two entry points into Core. A native host can launc
 | Enroll a device and process group messages | [`Engine`](../crates/e2ee/src/engine.rs) | A Rust caller owns the engine and schedules sync and maintenance. |
 | Check a file against an expected reference | [`client-content`](../crates/content/src/verify.rs) | The caller selects the reference it trusts and the sources to try. |
 
-The [command dispatcher](../crates/cli/src/main.rs) selects one command per invocation. Running `serve` does not run the other commands in the background.
+## Execution model
 
-## Which state belongs where?
+The [command dispatcher](../crates/cli/src/main.rs) selects one operation per invocation. The HTTP server owns a listener and handles a bounded number of connections. It serves process metadata without opening the Wave database. The signer has a different lifetime and communicates over authenticated standard streams.
 
-Consider two profiles on one computer. Alice reads a Wave, downloads an image and signs out. Bob then opens the app. Giving Bob the directory Alice used would mix their histories and reveal which objects Alice fetched. A host needs a consistent mapping from each profile to its own local state.
+The [transport traits](../crates/transport/src/ports.rs) are blocking. Adapters send tagged signals to a channel. A single [delivery manager](../crates/transport/src/manager.rs) consumes those signals through `poll`, keeps per-source cursors and writes accepted records to its sink. An application with a UI event loop needs to schedule blocking network work off that loop.
+
+The [encrypted message engine](../crates/e2ee/src/engine.rs) uses exclusive mutable access to serialize state transitions. `EngineOptions` selects a profile, wallet, platform, device label and cipher suite. `EngineDeps` supplies the API, store, grant provider, clock, randomness, block policy and retry sleep function. Tests can control time and network outcomes without a live account.
+
+## Wave replication API
+
+[`Syncer`](../crates/core/src/sync.rs) borrows an API implementation and takes a mutable store for each operation. This example reproduces the catch-up and gap repair passes of the [CLI sync command](../crates/cli/src/main.rs). Each pass reports its own progress.
+
+```rust
+use client_core::api::Api;
+use client_core::store::Store;
+use client_core::sync::{Report, SyncError, Syncer};
+
+pub fn refresh_wave(
+    api: &dyn Api,
+    store: &mut Store,
+    wave: &str,
+) -> Result<(Report, Report), SyncError> {
+    let sync = Syncer::new(api);
+    let recent = sync.catch_up(store, wave)?;
+    let repaired = sync.repair_gaps(store, wave)?;
+    Ok((recent, repaired))
+}
+```
+
+`catch_up` starts with the newest page for an empty store. For an existing store it requests newer records from the highest covered serial. `repair_gaps` fills holes between covered intervals. Earlier history requires an explicit `backfill` call. A successful refresh therefore says nothing about the age of the oldest locally available record.
+
+The two calls do not share a transaction. If repair fails after catch-up, the first pass can already have modified the store. On retry, derive the next request from the persisted coverage. See [Wave synchronization](waves.md) for the ordering and reconciliation rules.
+
+## State ownership
+
+Scope profile directories to the active account. Reusing a directory across accounts can expose both stored messages and the set of objects a previous account fetched.
 
 | State | Owner and lifetime | What a host must consider |
 | --- | --- | --- |
@@ -31,11 +62,11 @@ The message store has its own encryption layer. Do not infer that every profile 
 
 ## Signing and approvals
 
-Suppose an application needs a device authorization. It has to identify the account, the device and the authority it is asking the user to grant. A generic prompt asking the user to approve a digest leaves those details invisible.
+[`SignerClient`](../crates/core/src/signer_client.rs) spawns a signer and opens an authenticated session. The signer interprets signed requests in the context of the selected profile, key and policy. This lets it reject unsupported operations before it accesses a signing key.
 
 ```mermaid
 sequenceDiagram
-    participant C as Core caller
+    participant C as Caller
     participant S as client-signer
     participant K as OS key store
     C->>S: Send a typed request over the private session
@@ -66,8 +97,4 @@ For review, pair a successful request with one that changes the account, device 
 | `verify-media`, `verify-signed`, `bench`, `bench-open`, `e2e` | Development tools for verification and measurements. In particular, `e2e` signs in and posts a drop. |
 | `fetch`, `fetch-batch`, `publish` | Read from content services or send data to them. A publication can make a file available to other people. |
 
-The current parser treats `--help` as an option that needs a value. Use the table above to choose a command. The CLI requires `--data-dir` for profile commands. Use a disposable directory and synthetic data. The [offline examples](../README.md#build-and-try-it) avoid accounts and publishing. For a specific command, consult the [argument parser](../crates/cli/src/main.rs) and [content options](../crates/cli/src/content.rs).
-
-## Where the application takes over
-
-A successful status request gives a host a process it can talk to. A product that wants to show a Wave must still choose an account, authorize access, schedule work and represent incomplete history to the reader. The [Wave guide](waves.md) explains the information available for that decision. The [message guide](mls.md) covers the extra state for private conversations.
+The CLI requires `--data-dir` for profile commands. Use a disposable directory and synthetic data. The [offline examples](../README.md#build-and-try-it) avoid accounts and publishing. For a specific command, consult the [argument parser](../crates/cli/src/main.rs) and [content options](../crates/cli/src/content.rs).

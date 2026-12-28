@@ -1,6 +1,6 @@
 # Code of conduct
 
-The [Contributor Covenant, version 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/) applies to issues, pull requests, reviews and discussions in 6529 Core. It also applies when you represent the project elsewhere.
+The [Contributor Covenant, version 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/) applies to issues, pull requests, reviews and discussions in 6529 Client. It also applies when you represent the project elsewhere.
 
 ## Report an incident
 

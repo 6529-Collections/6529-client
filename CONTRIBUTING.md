@@ -1,4 +1,4 @@
-# Contributing to 6529 Core
+# Contributing to 6529 Client
 
 Start from the latest `main` on a branch of your own. Pick one behavior you can demonstrate with a test. If the change involves a security issue, [report it in confidence](SECURITY.md) before opening a public issue or pull request. Follow the [code of conduct](CODE_OF_CONDUCT.md).
 
@@ -6,7 +6,7 @@ Start from the latest `main` on a branch of your own. Pick one behavior you can 
 
 | Change | Where to start |
 | --- | --- |
-| Local server responses, signing policy, delivery or Rust storage | Use the [Core crate map](README.md#repository-guide) and [focused tests](docs/testing.md#choose-a-test). |
+| Local server responses, signing policy, delivery or Rust storage | Use the [workspace crate map](README.md#repository-guide) and [focused tests](docs/testing.md#choose-a-test). |
 | Application launch, packaging or engine selection | Check the [Desktop host](https://github.com/6529-Collections/6529-desktop) and its engine pin. |
 | Shared MLS device or web fixture | Trace it to the [upstream source](vendor/PROVENANCE.md). Import a reviewed revision and verify the files against it. |
 | A new dependency or version | Record the reason, exact version and audit evidence in [Dependencies](docs/dependencies.md). |

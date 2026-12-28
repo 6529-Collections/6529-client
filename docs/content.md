@@ -27,11 +27,11 @@ cargo test --locked -p client-content --test car
 
 Both identifiers are correct. To check a download, first decide whether your reference names the container or the object it carries. A different chunk size, tree layout or leaf encoding can also change a CID for the same original file.
 
-## How Core checks each source
+## Source verification
 
 The [fetcher](../crates/content/src/fetch.rs) tries sources in order and records failed attempts. Remote sources use HTTPS. The local development path also supports plain HTTP on loopback.
 
-| Source | What arrives | What Core verifies |
+| Source | What arrives | Validation |
 | --- | --- | --- |
 | IPFS path gateway | A file | For a raw CID, hash the bytes. For a supported UnixFS file, rebuild the tree and compare its root. |
 | IPFS CAR gateway | Blocks and roots | Hash each block against its CID, then walk the requested tree from the expected root. |
