@@ -327,6 +327,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "client-mobile"
+version = "0.1.0"
+dependencies = [
+ "client-core",
+]
+
+[[package]]
 name = "client-serve"
 version = "0.1.0"
 dependencies = [

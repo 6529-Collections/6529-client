@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::sync::Mutex;
 use std::time::Duration;
+pub mod mobile_reply;
+pub mod native_reader;
 
 /// Which deployment. The CLI only ever uses staging.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -262,6 +264,7 @@ pub trait Api: Send + Sync {
 
 /// The HTTPS adapter for 6529.io.
 pub struct HttpApi {
+    staging_native_client: bool,
     agent: ureq::Agent,
     base: String,
     /// The staging gate header (`x-6529-auth`), from the environment only.
@@ -269,6 +272,7 @@ pub struct HttpApi {
     /// The loopback origin a desktop session is bound to.
     origin: String,
     token: Mutex<Option<String>>,
+    reader_epoch: Mutex<std::sync::Arc<()>>,
 }
 
 impl fmt::Debug for HttpApi {
@@ -280,6 +284,106 @@ impl fmt::Debug for HttpApi {
 }
 
 impl HttpApi {
+    fn request_session_login(
+        &self,
+        address: &str,
+        nonce: &Nonce,
+        signature: &str,
+    ) -> Result<serde_json::Value, ApiError> {
+        let body = serde_json::json!({
+            "client_type": self.session_client(),
+            "server_signature": nonce.server_signature,
+            "client_signature": signature,
+            "client_address": address,
+        });
+        let v = self.post("/auth/session-login", &body, false)?;
+        Ok(v)
+    }
+    fn begin_native_login(
+        &self,
+        address: &str,
+        nonce: &Nonce,
+        signature: &str,
+    ) -> Result<mobile_reply::NativeReply, ApiError> {
+        if !self.staging_native_client {
+            return Err(ApiError::Decode("Native staging only".to_owned()));
+        }
+        let value = self.request_session_login(address, nonce, signature)?;
+        mobile_reply::NativeReply::parse(self, address, value)
+    }
+    fn request_session_refresh(
+        &self,
+        address: &str,
+        refresh_token: &str,
+        request_id: &str,
+    ) -> Result<serde_json::Value, ApiError> {
+        let body = serde_json::json!({
+            "client_type": self.session_client(),
+            "client_address": address,
+            "native_refresh_token": refresh_token,
+            "refresh_request_id": request_id,
+        });
+        let v = self.post("/auth/session-refresh", &body, false)?;
+        Ok(v)
+    }
+    fn begin_native_refresh(
+        &self,
+        address: &str,
+        refresh_token: &str,
+        request_id: &str,
+    ) -> Result<mobile_reply::NativeReply, ApiError> {
+        if !self.staging_native_client {
+            return Err(ApiError::Decode("Native staging only".to_owned()));
+        }
+        let value = self.request_session_refresh(address, refresh_token, request_id)?;
+        mobile_reply::NativeReply::parse(self, address, value)
+    }
+
+    /// The app account coordinator uses this for the normal session calls.
+    /// Neither the deployment nor the client type comes from web content.
+    pub fn staging_native(gate: Option<String>) -> Self {
+        let mut api = Self::new(Environment::Staging, gate, "https://staging.6529.io");
+        api.agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(30)))
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .user_agent(concat!("6529-client/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .into();
+        api.staging_native_client = true;
+        api
+    }
+
+    fn session_client(&self) -> &'static str {
+        if self.staging_native_client {
+            "native"
+        } else {
+            "desktop"
+        }
+    }
+
+    fn accept_mobile_reply(
+        &self,
+        value: &serde_json::Value,
+        address: &str,
+    ) -> Result<(), ApiError> {
+        if !self.staging_native_client {
+            return Ok(());
+        }
+        let same = value
+            .get("address")
+            .and_then(|v| v.as_str())
+            .is_some_and(|v| !v.is_empty() && v.eq_ignore_ascii_case(address));
+        let direct = value.get("role").is_some_and(|v| v.is_null());
+        let mobile = value.get("client_type").and_then(|v| v.as_str()) == Some("native");
+        if !(same && direct && mobile) {
+            return Err(ApiError::Decode(
+                "Direct mobile session required".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn new(env: Environment, gate: Option<String>, origin: &str) -> HttpApi {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(30)))
@@ -290,15 +394,18 @@ impl HttpApi {
         HttpApi {
             agent,
             base: env.api_base().into(),
+            staging_native_client: false,
             gate,
             origin: origin.into(),
             token: Mutex::new(None),
+            reader_epoch: Mutex::new(std::sync::Arc::new(())),
         }
     }
 
     /// Uses `token` as the bearer token from now on (memory only).
     pub fn set_token(&self, token: Option<String>) {
         if let Ok(mut t) = self.token.lock() {
+            self.revoke_reader();
             *t = token;
         }
     }
@@ -491,8 +598,9 @@ impl Api for HttpApi {
     fn session_nonce(&self, address: &str) -> Result<Nonce, ApiError> {
         let v = self.get(
             &format!(
-                "/auth/session-nonce?signer_address={}&client_type=desktop&chain_id=1",
-                encode(address)
+                "/auth/session-nonce?signer_address={}&client_type={}&chain_id=1",
+                encode(address),
+                self.session_client()
             ),
             false,
         )?;
@@ -505,13 +613,8 @@ impl Api for HttpApi {
         nonce: &Nonce,
         signature: &str,
     ) -> Result<Session, ApiError> {
-        let body = serde_json::json!({
-            "client_type": "desktop",
-            "server_signature": nonce.server_signature,
-            "client_signature": signature,
-            "client_address": address,
-        });
-        let v = self.post("/auth/session-login", &body, false)?;
+        let v = self.request_session_login(address, nonce, signature)?;
+        self.accept_mobile_reply(&v, address)?;
         serde_json::from_value(v).map_err(|e| ApiError::Decode(e.to_string()))
     }
 
@@ -521,13 +624,8 @@ impl Api for HttpApi {
         refresh_token: &str,
         request_id: &str,
     ) -> Result<Session, ApiError> {
-        let body = serde_json::json!({
-            "client_type": "desktop",
-            "client_address": address,
-            "native_refresh_token": refresh_token,
-            "refresh_request_id": request_id,
-        });
-        let v = self.post("/auth/session-refresh", &body, false)?;
+        let v = self.request_session_refresh(address, refresh_token, request_id)?;
+        self.accept_mobile_reply(&v, address)?;
         serde_json::from_value(v).map_err(|e| ApiError::Decode(e.to_string()))
     }
 }
@@ -587,5 +685,32 @@ mod tests {
             .retryable()
         );
         assert_eq!(encode("a b/c"), "a%20b%2Fc");
+    }
+}
+
+#[cfg(test)]
+mod staging_constructor_tests {
+    use super::*;
+    #[test]
+    fn ordinary_api_is_still_desktop_and_mobile_is_only_staging() {
+        let ordinary = HttpApi::new(Environment::Staging, None, "https://staging.6529.io");
+        let mobile = HttpApi::staging_native(None);
+        assert_eq!(ordinary.session_client(), "desktop");
+        assert_eq!(mobile.session_client(), "native");
+        assert_eq!(mobile.base, Environment::Staging.api_base());
+        assert_eq!(mobile.origin, "https://staging.6529.io");
+        let wallet = "sample";
+        let direct = serde_json::json!({"address":wallet, "role":null, "client_type":"native"});
+        assert!(mobile.accept_mobile_reply(&direct, wallet).is_ok());
+        assert!(mobile.accept_mobile_reply(&direct, "another").is_err());
+        for rejected in [
+            serde_json::json!({"address":wallet,"role":"proxy","client_type":"native"}),
+            serde_json::json!({"address":wallet,"role":null,"client_type":"desktop"}),
+            serde_json::json!({"address":wallet,"client_type":"native"}),
+            serde_json::Value::Null,
+        ] {
+            assert!(mobile.accept_mobile_reply(&rejected, wallet).is_err());
+            assert!(ordinary.accept_mobile_reply(&rejected, wallet).is_ok());
+        }
     }
 }
