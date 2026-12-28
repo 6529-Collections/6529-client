@@ -104,31 +104,33 @@ A caller that already knows the expected identifier can change gateways without 
 
 ## Integration into 6529
 
-The goal is to implement the rules for reconstructing a Wave once, in Rust, and reuse them across Desktop, Mobile and Web. Applications would retain control over storage and delivery, with 6529 P2P as an additional way to exchange events. Given the same events, all three would agree on which version of a drop to display and which reactions still count. The integration proposals below have no fixed rollout order.
+Your phone can receive an edit to a drop before it receives the reactions to the original text, even though your browser saw everything in order. Once they’ve both caught up, we want them to agree on which reactions still count.
+
+That’s one reason to share Client’s Rust code across Desktop, Mobile and Web. We can write the rule once and apply it everywhere, whether the events arrive through the 6529 API or directly from another user over a peer-to-peer connection.
 
 ### Desktop
 
-When you open a Wave in [6529 Desktop](https://github.com/6529-Collections/6529-desktop), the [bundled web application](https://github.com/6529-Collections/6529-desktop/blob/main/web/README.md) fetches the conversation. Desktop also starts a [specific build of Client](https://github.com/6529-Collections/6529-desktop/blob/main/engine/ENGINE.pin) in a separate process. Desktop uses Client's [local HTTP API](docs/serve.md#requests-and-responses) only to check that process's health, identify the build and see whether the profile has a database file.
+[6529 Desktop](https://github.com/6529-Collections/6529-desktop) already ships with a [specific version of Client](https://github.com/6529-Collections/6529-desktop/blob/main/engine/ENGINE.pin), which it runs in a separate process. The [local API](docs/serve.md#requests-and-responses) lets Desktop check that Client started, identify the build and see whether a profile has a database file. Since there’s no way to read a drop through that API, the [bundled web application](https://github.com/6529-Collections/6529-desktop/blob/main/web/README.md) still fetches the conversation itself.
 
-Extending that API to serve Wave history would let Desktop display the drops already on disk while Client fetches changes in the background. Desktop would select a profile and a Wave, read the saved history through the API and subscribe to updates from Client.
+We’d like to extend that API so Desktop can read the Wave history stored under your profile and subscribe to changes. When you reopen a Wave in the morning, you’d pick up where you left off while Client fetches the drops that came in overnight.
 
 ### Mobile
 
-[6529 Mobile](https://github.com/6529-Collections/6529-mobile) runs 6529.io inside Capacitor on iOS and Android, so the website handles both reading and posting. Developers can test a [native Wave reader in staging](https://github.com/6529-Collections/6529-mobile/blob/main/README.md#environments), but the App Store and Google Play releases do not include Client.
+[6529 Mobile](https://github.com/6529-Collections/6529-mobile) loads 6529.io in a Capacitor web view, so the website handles reading and posting on both iOS and Android. We’ve [experimented with a native Wave reader](https://github.com/6529-Collections/6529-mobile/blob/main/README.md#environments) in staging, but the apps on the App Store and Google Play ship without Client.
 
-Linking Client into the app as a native library would let Mobile reopen a Wave from the phone's local database while offline. On reconnection, Client would fetch the changes since the last sync. If the user switched profiles in the meantime, Client would save those changes only to the original profile's database.
+On a phone, it’s particularly useful to be able to reopen a Wave after losing reception. Linking Client into the app as a native library would let us keep a local database for each profile, so the app can load the conversation from disk and catch up when the phone reconnects.
 
 ### Web
 
-The [web application](https://github.com/6529-Collections/6529seize-frontend) and Client already share code for encrypted messaging. Both use the same [Rust implementation of Messaging Layer Security (MLS)](vendor/PROVENANCE.md), compiled to WebAssembly for the browser and to native code for Client. [Compatibility tests](docs/mls.md#test-both-directions) verify that each build can decrypt messages from the other.
+The [web application](https://github.com/6529-Collections/6529seize-frontend) and Client already use the [same Rust code](vendor/PROVENANCE.md) for Messaging Layer Security (MLS). We compile it to WebAssembly for the browser and to native code for Client, then [test that each build can decrypt messages sent by the other](docs/mls.md#test-both-directions).
 
-Compiling Client's event verification and merge rules to WebAssembly would let the browser keep its own networking and storage code. Even if the browser received an edit before the original drop, it would reconstruct the same conversation as a phone that received them in order.
+The same approach would work for the rules that determine what appears in a Wave. We’d leave networking and storage to the browser and compile the parts of Client that verify signed events and work out which edits and reactions to display.
 
 ### P2P
 
-[6529 P2P](https://github.com/6529-Collections/6529-p2p) explores how peers can deliver messages directly, forward them for one another or leave them in a mailbox for an offline recipient. Client already accepts signed events from relays, but its [relay adapter](crates/transport/src/relay.rs) speaks a different protocol.
+[6529 P2P](https://github.com/6529-Collections/6529-p2p) experiments with sending messages directly between devices, forwarding them through other peers and leaving them in a mailbox for someone who’s offline. To [connect Client to that network](https://github.com/6529-Collections/6529-p2p/blob/main/docs/6529-integration.md), we’d need a new transport adapter because the [one we use for relays](crates/transport/src/relay.rs) speaks a different protocol.
 
-A [P2P adapter](https://github.com/6529-Collections/6529-p2p/blob/main/docs/6529-integration.md) would let Client process an event the same way regardless of how it arrived. Suppose a phone receives an edit directly from a peer and finds a copy in its mailbox after a restart. Client would check the author's permission to edit the drop under the same rules on both paths. A persistent log of event IDs would let it recognize the second copy and skip it.
+A phone that receives a drop directly from its author can still find a copy in its mailbox the next day. If Client saves the signed event’s ID alongside the drop, it can recognize the second copy even after the app has restarted.
 
 ## Build and try it
 
