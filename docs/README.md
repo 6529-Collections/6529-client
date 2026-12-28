@@ -11,7 +11,7 @@ To see what Client can already decide on its own, [run the merge test](../README
 | Evaluating Client for an application | [Current use and proposals by platform](../README.md#integration-into-6529) | [Implementation limits](../README.md#implementation-limits) |
 | Integrating a desktop application | [Processes and state](architecture.md) | [Startup, requests and shutdown](serve.md) |
 | Implementing a Wave reader | [Sync, missing history and retries](waves.md) | [Delivery conformance tests](../crates/transport/tests/conformance.rs) |
-| Connecting a peer or relay | [Current adapters and the P2P proposal](waves.md#delivery-from-several-sources) | [How to test a change of relay](testing.md#testing-independence-from-a-provider) |
+| Connecting a peer or relay | [Current adapters and the P2P proposal](waves.md#delivery-from-several-sources) | [Proposed checks for a change of relay](testing.md#testing-independence-from-a-provider) |
 | Designing an account or device flow | [Signing and approvals](architecture.md#signing-and-approvals) | [Enrollment, trust and recovery](mls.md) |
 | Working on attachments | [Content addresses and verification](content.md) | [How the test files were made](../crates/content/tests/vectors/PROVENANCE.md) |
 | Updating the shared web implementation | [Native and web compatibility](mls.md#test-both-directions) | [Source pins](../vendor/PROVENANCE.md) and [dependency policy](dependencies.md) |
