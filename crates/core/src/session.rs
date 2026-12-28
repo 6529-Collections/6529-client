@@ -211,7 +211,7 @@ impl SessionKeeper {
 
     /// A local refusal check, never a substitute for the live server receipt.
     /// Keep rotations, retries, sign-out and recovery under the session owner.
-    pub(crate) fn permits_reader(&self, address: &str, profile: &str, now_s: i64) -> bool {
+    pub(crate) fn permits_reader(&self, address: &str, now_s: i64) -> bool {
         !self.ended
             && self.pending_request.is_none()
             && self.refresh_token.as_ref().is_some_and(|v| !v.is_empty())
@@ -222,7 +222,7 @@ impl SessionKeeper {
                         .sub
                         .as_deref()
                         .is_some_and(|v| v.eq_ignore_ascii_case(address))
-                    && claims.role.as_deref().is_none_or(|v| v == profile)
+                    && claims.role.is_none()
             })
     }
 
@@ -393,17 +393,19 @@ mod tests {
                 body: String::new(),
             }),
         ]));
-        assert!(keeper.permits_reader("0xabc", "reader", 1000));
-        assert!(!keeper.permits_reader("0xdef", "reader", 1000));
-        assert!(!keeper.permits_reader("0xabc", "reader", 2000));
+        assert!(keeper.permits_reader("0xabc", 1000));
+        assert!(!keeper.permits_reader("0xdef", 1000));
+        assert!(!keeper.permits_reader("0xabc", 2000));
         assert!(matches!(keeper.refresh(&api, 1001), Refresh::Retry(_)));
-        assert!(!keeper.permits_reader("0xabc", "reader", 1002));
+        assert!(!keeper.permits_reader("0xabc", 1002));
         assert_eq!(keeper.access_token(), t);
         assert_eq!(keeper.refresh(&api, 1031), Refresh::Ended);
-        assert!(!keeper.permits_reader("0xabc", "reader", 1032));
+        assert!(!keeper.permits_reader("0xabc", 1032));
         assert_eq!(keeper.access_token(), t);
         let proxy = token(serde_json::json!({"sub":"0xabc","role":"other","exp":2000}));
-        assert!(!SessionKeeper::new(&session(proxy)).permits_reader("0xabc", "reader", 1000));
+        assert!(!SessionKeeper::new(&session(proxy)).permits_reader("0xabc", 1000));
+        let matching = token(serde_json::json!({"sub":"0xabc","role":"reader","exp":2000}));
+        assert!(!SessionKeeper::new(&session(matching)).permits_reader("0xabc", 1000));
     }
 
     fn session(access: String) -> Session {

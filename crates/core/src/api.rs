@@ -273,6 +273,8 @@ pub struct HttpApi {
     origin: String,
     token: Mutex<Option<String>>,
     reader_epoch: Mutex<std::sync::Arc<()>>,
+    #[cfg(test)]
+    reader_response: Option<fn(&str) -> Vec<u8>>,
 }
 
 impl fmt::Debug for HttpApi {
@@ -399,6 +401,8 @@ impl HttpApi {
             origin: origin.into(),
             token: Mutex::new(None),
             reader_epoch: Mutex::new(std::sync::Arc::new(())),
+            #[cfg(test)]
+            reader_response: None,
         }
     }
 

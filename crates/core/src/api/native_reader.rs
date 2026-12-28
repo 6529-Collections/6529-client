@@ -50,7 +50,7 @@ impl Receipt {
         self.v == 1
             && self.challenge == challenge
             && self.client_type == kind
-            && self.address == s.viewer.address
+            && self.address.eq_ignore_ascii_case(s.viewer.address)
             && self.profile_id == s.viewer.id
             && self.wave_id == s.wave
             && self.notification_id == s.notification
@@ -96,6 +96,22 @@ impl HttpApi {
             return None;
         }
         let challenge = format!("{:032x}", u128::from_be_bytes(revision()?));
+        let body = self.fetch_reader_receipt(epoch, s, &challenge)?;
+        let receipt: Receipt = serde_json::from_slice(&body).ok()?;
+        ((s.trusted_scene)() && self.reader_current(epoch) && receipt.matches(s, &challenge))
+            .then_some(receipt)
+    }
+
+    fn fetch_reader_receipt(
+        &self,
+        epoch: &Arc<()>,
+        s: &Selection<'_>,
+        challenge: &str,
+    ) -> Option<Vec<u8>> {
+        #[cfg(test)]
+        if let Some(response) = self.reader_response {
+            return Some(response(challenge));
+        }
         let url = format!(
             "{}/auth/native-reader/{}?challenge={challenge}",
             self.base, s.notification
@@ -122,15 +138,7 @@ impl HttpApi {
         {
             return None;
         }
-        let body = res
-            .body_mut()
-            .with_config()
-            .limit(4096)
-            .read_to_vec()
-            .ok()?;
-        let receipt: Receipt = serde_json::from_slice(&body).ok()?;
-        ((s.trusted_scene)() && self.reader_current(epoch) && receipt.matches(s, &challenge))
-            .then_some(receipt)
+        res.body_mut().with_config().limit(4096).read_to_vec().ok()
     }
 
     /// Called once from the trusted native delivery handler on a blocking lane.
@@ -322,7 +330,7 @@ mod tests {
     #[test]
     fn bind_exact_account_row_and_nonce() {
         let viewer = Profile {
-            address: "0x1111111111111111111111111111111111111111",
+            address: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             id: "reader",
             handle: None,
         };
@@ -346,6 +354,11 @@ mod tests {
             serial_no: 17,
             challenge: "nonce".into(),
         };
+        receipt.address = "0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa".into();
+        assert!(receipt.matches(&selected, "nonce"));
+        receipt.address = "0xbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into();
+        assert!(!receipt.matches(&selected, "nonce"));
+        receipt.address = viewer.address.into();
         assert!(receipt.matches(&selected, "nonce"));
         assert!(!receipt.matches(&selected, "old"));
         receipt.v = 2;

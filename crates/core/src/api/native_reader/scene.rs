@@ -56,15 +56,12 @@ impl State {
             return false;
         };
         let selected = &self.retained[self.selected];
-        keeper.permits_reader(
-            &selected.address,
-            &selected.profile_id,
-            clock.as_secs() as i64,
-        ) && self
-            .api
-            .token
-            .try_lock()
-            .is_ok_and(|t| t.as_deref() == Some(keeper.access_token()))
+        keeper.permits_reader(&selected.address, clock.as_secs() as i64)
+            && self
+                .api
+                .token
+                .try_lock()
+                .is_ok_and(|t| t.as_deref() == Some(keeper.access_token()))
             && self.api.reader_current(&self.epoch)
             && self.live.load(Ordering::Acquire)
     }
@@ -247,8 +244,7 @@ impl HttpApi {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
         let keeper = owner.try_lock().ok()?;
         let token_matches = self.token.try_lock().ok()?.as_deref() == Some(keeper.access_token());
-        if keeper.claims()?.role.is_some()
-            || !keeper.permits_reader(&selected.address, &selected.profile_id, now)
+        if !keeper.permits_reader(&selected.address, now)
             || !token_matches
             || !self.reader_current(&observed)
         {
@@ -344,6 +340,67 @@ impl std::fmt::Debug for Dispatch {
 #[cfg(test)]
 mod handoff_tests {
     use super::*;
+
+    #[test]
+    fn only_a_current_scene_can_dispatch_after_consent() {
+        const ADDRESS: &str = "0x1111111111111111111111111111111111111111";
+        const WAVE: &str = "00000000-0000-4000-8000-000000000123";
+        let token = crate::session::test_token(serde_json::json!({
+            "sub": ADDRESS, "exp": i64::MAX
+        }));
+        let session = Arc::new(Mutex::new(SessionKeeper::new(&crate::api::Session {
+            address: ADDRESS.into(),
+            access_token: token.clone(),
+            native_refresh_token: Some("fixture".into()),
+        })));
+        let mut api = HttpApi::staging_native(None);
+        api.set_token(Some(token));
+        api.reader_response = Some(|challenge| {
+            serde_json::to_vec(&serde_json::json!({
+                "v":1, "address":ADDRESS, "profile_id":"reader", "client_type":"native",
+                "notification_id":8, "wave_id":WAVE, "serial_no":17, "challenge":challenge
+            }))
+            .unwrap()
+        });
+        let api = Arc::new(api);
+        let bind = || {
+            Scene::bind(
+                api.clone(),
+                &session,
+                Client::Native,
+                vec![DirectAccount {
+                    address: ADDRESS.into(),
+                    profile_id: "reader".into(),
+                }],
+                0,
+            )
+            .unwrap()
+        };
+        for revoke in [false, true] {
+            let scene = bind();
+            let attempt = scene.tap(8, WAVE.into(), Some(17)).unwrap();
+            assert!(scene.tap(8, WAVE.into(), Some(17)).is_none());
+            let event = attempt
+                .resolve(|profile, wave, serial, hint| {
+                    assert_eq!((profile, wave, serial, hint), ("reader", WAVE, 17, true));
+                    true
+                })
+                .unwrap();
+            if revoke {
+                api.revoke_reader();
+            }
+            let mut emitted = false;
+            let delivered = scene.dispatch(event, |profile, wave, serial, hint, _| {
+                assert_eq!((profile, wave, serial, hint), ("reader", WAVE, 17, true));
+                emitted = true;
+            });
+            assert_eq!((delivered, emitted), (!revoke, !revoke));
+            assert!(!scene.is_current());
+        }
+        let scene = bind();
+        let attempt = scene.tap(8, WAVE.into(), None).unwrap();
+        assert!(attempt.resolve(|_, _, _, _| false).is_none());
+    }
 
     #[test]
     fn failed_final_validation_leaves_the_saved_epoch_usable() {

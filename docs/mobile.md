@@ -43,6 +43,12 @@ The two C functions have distinct roles. `core6529_reader_matches_v1` compares t
 
 The [iOS header](https://github.com/6529-Collections/6529-mobile/blob/main/ios/App/App/DirectReader.h) and [Android JNI wrapper](https://github.com/6529-Collections/6529-mobile/blob/main/android/app/src/stagingDebug/cpp/reader.c) use these symbols. Their historical `core6529_` prefix is part of the binary interface. Both functions come from this workspace.
 
+## Time available for consent
+
+The current experiment gives a tap ten seconds, including both requests and the user's decision. [Android](https://github.com/6529-Collections/6529-mobile/blob/main/android/app/src/stagingDebug/java/com/core6529/app/WaveReader.java) and [iOS](https://github.com/6529-Collections/6529-mobile/blob/main/ios/App/App/ReaderConsentState.swift) also measure from receipt of the tap. Each host requires at least four seconds left before presenting the prompt. If the operation expires, the host must discard it.
+
+Someone using a screen reader or switch control can run out of time even on a fast connection. A production version needs an accessible consent period independent of network latency. That change requires both hosts and Client to agree on when to start a fresh check after the user responds. Increasing only the Rust timeout would still leave the native deadlines in force.
+
 ## Run the tests
 
 With the [build prerequisites](../README.md#build-and-try-it) installed, run these commands from the Client repository root. The tests use synthetic accounts and require no staging credentials.
@@ -53,5 +59,7 @@ cargo build --locked --release -p client-mobile
 ```
 
 The [account tests](../crates/mobile/src/account/tests.rs) cover interrupted renewal, failed saves and disconnect. The [route tests](../crates/mobile/src/platform/binding_tests.rs) change each byte in turn and require a mismatch. The [coordinator tests](../crates/mobile/src/coordinator/tests.rs) check that old callbacks lose their authority.
+
+The [scene test](../crates/core/src/api/native_reader/scene.rs) uses synthetic server replies to exercise both checks, consent and delivery. It also revokes a selection after approval and verifies that the queued result can no longer navigate. These tests cover parts of the operation separately. Testing a tap through the complete native account store, C interface and device prompt still requires a host integration.
 
 The second command builds a Rust library and a static archive for your host. A phone needs an archive for its own target. Linking that archive alone cannot supply an account, a trusted notification or access to staging. The [Mobile build guide](https://github.com/6529-Collections/6529-mobile/blob/main/docs/release-builds.md) covers the native projects and their tests.
