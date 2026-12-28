@@ -1,0 +1,10 @@
+6529 Core
+Copyright 2026 The 6529 Core Authors
+
+The Core source is licensed under the Apache License, Version 2.0.
+The 6529 name, glyph and other trademarks remain subject to section 6.
+See THIRD_PARTY.md for third-party code, fixtures and license terms.
+
+This distribution includes material from 6529 Desktop, 6529seize-frontend
+and 6529seize-backend. Copyright 2026 The 6529 Desktop Authors.
+The vendored MLS device retains its MIT notice in vendor/LICENSE-mls-wasm.

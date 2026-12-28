@@ -1,0 +1,1 @@
+{"addresses":[{"address":"0x1111111111111111111111111111111111111111","listings":[{"entity":null,"entry_id":"1","labels":[],"listed_on":null,"programs":[],"source":"us-ofac-sdn","valid_until":null}]}],"builder":"6529-sanctions-builder/1","chain_family":"evm","schema":"6529.sanctions-list.v1","sources":[],"totals":{"addresses":1,"listings":1,"sources":0}}

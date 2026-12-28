@@ -1,0 +1,10 @@
+# The public source of the vendored MLS device and its multi-suite web build
+# (0x004F and 0x004E). scripts/check_mls_vendor.py checks every file below
+# against this commit, byte for byte (git blob ids).
+repo 6529-Collections/6529seize-frontend
+commit 32100014c1f7857f1f1e34fd44feb2c20e5ce5fd
+dir native/mls-wasm vendor/mls-wasm
+file public/e2ee/mls-wasm-530b38d27f820745.wasm vendor/mls-wasm-web-next/mls-wasm-530b38d27f820745.wasm
+file lib/e2ee/wasm/generated/mls_wasm.js vendor/mls-wasm-web-next/mls_wasm.js
+file lib/e2ee/wasm/generated/mls_wasm.d.ts vendor/mls-wasm-web-next/mls_wasm.d.ts
+file lib/e2ee/wasm/manifest.ts vendor/mls-wasm-web-next/manifest.ts

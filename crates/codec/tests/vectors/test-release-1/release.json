@@ -1,0 +1,27 @@
+{
+  "signatures": [
+    {
+      "keyid": "0x153dac7c6f679e5f8eba1a46f54904fe735dd28f",
+      "method": "eip191-secp256k1",
+      "sig": "0x7f5e4e8defc5264454f088485006004ea5632eb43cfcd798fa2e8367c3bbd51f3f4b31a0e2286f701e2834e97a09d7dbf6c0487dae09a6b83481c42e52fcf0411c"
+    }
+  ],
+  "signed": {
+    "_type": "6529.sanctions-list.release",
+    "expires_at": "2026-11-20T06:15:00Z",
+    "payload": {
+      "bytes": 356,
+      "cid": "bafkreigfqljkxpeihxumqnm73pzeyhaejvzbci42hnupyw4h7cjfipuuqa",
+      "path": "sanctions-list.v1.json",
+      "sha256": "c582d2abbc883de8c8359fdbf24c1c044d7211239a3b68fc5b87f892543e9480"
+    },
+    "policy": {
+      "id": "6529.io/sanctions-policy",
+      "version": "1"
+    },
+    "previous": null,
+    "published_at": "2026-11-06T06:15:00Z",
+    "sequence": 1,
+    "spec_version": "1"
+  }
+}

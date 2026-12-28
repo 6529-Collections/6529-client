@@ -1,0 +1,164 @@
+{
+  "format": "arweave-format2-vectors-v1",
+  "made_by": "arweave-js 1.15.7 (Node crypto driver); a throwaway RSA-4096 test key, private half discarded",
+  "data": "byte i of a data of size n is (31 * i + 7) mod 251",
+  "data_roots": [
+    {
+      "size": 1,
+      "data_root": "JIK3SDDlKjjt_JzGUajGEVDAYS2klcOz3BwUxUeqql4"
+    },
+    {
+      "size": 1000,
+      "data_root": "lVekSpJeMFZI6f7dsHRTC7PBi1lfg3oSb4p25ueYhjs"
+    },
+    {
+      "size": 32767,
+      "data_root": "AN3wwi8wMs8Ylmgar0_JWG6TQJyPBH1FFEUyMAejzkM"
+    },
+    {
+      "size": 32768,
+      "data_root": "pmZYe79nLypUKc30v43_4-y4JgatP3Cd5kUDLn4oHCQ"
+    },
+    {
+      "size": 262143,
+      "data_root": "ldr3Nav_JI0_F3tMHeNYcKpR-lu01yaU17czzNFtGOc"
+    },
+    {
+      "size": 262144,
+      "data_root": "Ev1LLBrGDncfO-dMkF8Bg2XHesJELzX0P8ixkbVB6cE"
+    },
+    {
+      "size": 262145,
+      "data_root": "mRq6zyKq6GgW5fNi0iRJSdbmWEwqroUt6QY3YFJE4bg"
+    },
+    {
+      "size": 294911,
+      "data_root": "yW52EoSVqp5SXigM2dbUAs_qYCrWr08UFzrzvZEfRsk"
+    },
+    {
+      "size": 294912,
+      "data_root": "p1XhxS7GtWFcY_feUPwN6kTXbLJcxBijxApZLuAzWqw"
+    },
+    {
+      "size": 524288,
+      "data_root": "euv-GU1vVEezgfgQwSNowoJcn6NkPWQwjIgEb3fQvMU"
+    },
+    {
+      "size": 524289,
+      "data_root": "xl3Q0dpc2AZbKhE5IQTsN57eTEdH_PKTiSKRkXsdQeQ"
+    },
+    {
+      "size": 600000,
+      "data_root": "9dA-e7LqJxry-D9y0kPwwerK0mg14xDWPTDyoLMzf8E"
+    },
+    {
+      "size": 1048581,
+      "data_root": "BHYmcxZaDsBxdg70tOzZiaHkrsESTmCBO_8LpdJaDvg"
+    },
+    {
+      "size": 786532,
+      "data_root": "r0mue7VudmFRIYgqHWPECkqRion_Nk4_zO8p1vXEmpI"
+    }
+  ],
+  "transactions": [
+    {
+      "label": "node default salt",
+      "header": {
+        "format": 2,
+        "id": "NRhB6qqzCiwmRXIjP3Pqwnry8fH330Zov2oT4j12czc",
+        "last_tx": "ByZFZIOiweAEI0JhgJ--3QEgP159nLva-R08W3qZuNf2GjlYd5a11PMXNlV0k7LR",
+        "owner": "tkOL2U1DX_kpPzWO05ytrS0DDhCuAlQ5vGcCSJJ7kUt6PFixrQR7DAWaPSUQc7Z_TapZJd3pB-OfpLUIK2lMLY5wZNT5bljavWqiFcegmYSd0_k4ZtFJoMzWMsDKvoQHeZVj9f_jhUclQva8QgVlxPpzb9CySBYBc6yPzHUtof-2HeVNFNGn62gAilDQT8z5JBK0fmrQzPnrxFFSEL9LC310cKf-yOs0oeTSUU27AP61ZA5ixIwqUXfxiBxe1bFJndkV5bEzC7iIDxFuJ5ZzSQX6-0hpX1apUYvc4Q0jtYeS4zovlwq-pp261rUF-a4UzwkANmNjPgoXQoHdhxrlL6FEQo3S5yRSwJ9oTJnPzNdP1_29moGKHSE_WQoqUUrR7d-RDd1xUN0nFUx2sT_0t_fxN91vlkaFmvFEvbp11cb8dk5KuaaxBgwgN3z3EQGlxFtAMpkeDBn5X_ngY3OnEpKDbEIQnJciUbKuJT1_EcMfbbLJP9TDPnlz6K8Kh6VVVo8uX9Ey7fmlCh0aM2lRw9NK9i4pDzxajapSyY9FjYCxcMDzAcbK-6T-3rxAvvcOCNTnAAi3-mJ3-MtVU8FIC58Q3MrwNfG04b_7d1ikD5rPjFqZKLoHxy8c2DP0enXZKvVlam_nzHflUgtlFjfPb7_QPWncxlXgprLasF7QM_U",
+        "tags": [
+          {
+            "name": "Q29udGVudC1UeXBl",
+            "value": "dGV4dC9jc3Y"
+          },
+          {
+            "name": "QXBw",
+            "value": "NjUyOS1jbGllbnQtdmVjdG9y"
+          }
+        ],
+        "target": "",
+        "quantity": "0",
+        "data": "",
+        "data_size": "70000",
+        "data_root": "axQgRd_lqNNedSxjnM3dUU3DfE4WTyF7AJovFOx_nZc",
+        "reward": "123456789",
+        "signature": "QY-sZn4fGD4-VQGNRbfNvFHfZJsIde_D8T2ptD4L1_NZV3R2fp6jho-VCDfdGUWV58icS6JVPtlE5rRt8X56o8U5ztZdCgWLihVgnVTqIllGNb6FXV6IrG67N7c2qyGAJGE5VKLcrd7zJVBZck3-nUbNQxp5o7qhKc94SmTAdUQjRFo2AVsYlysx1ZkncyfHs4_n1kxfyGmsXKmx_3LEwYRF04NuWtWdEE35SaEkkEqmkMCl87n8PviE9OOTjiJvTjuUfhg_Bm7YYtaAtQJnSHfVkGoEc1_x_DjLaVwKvDMls85-Uugh1lOC0Dt1kMwSUsEgsTjzFK3G_DJpUCT6iniLqM2n75-jGxzGqmyYWEzrUkC0I-tj05lkripBIShr1WurHlMQqu-oclEm1YJ7ZIv_sl0p2cLmkfO2QtxqmzAzix1ot3HgHpw5ICItQT_E5aAKxrCf0m0HLO5FdXFE5NEFmYjnIvb-MhNzvqy5nl6NClNqompzNE_69iWlrUXGRDtm0y6uF6u5Ic4JQqLIV7SXYX_M7FY8UjcXxovXttqGOhaJoFjCNhiVDVakYDliONIU8xQpmRckzSy9in_9NkUcl5SowxY6OQ0GMS9eA1kRm5SBbrUlAgxXtp6tEflsFo08VCDSg8uAJgRTTFXRbrfPqH3ZYvkaqSngqreGfXU"
+      },
+      "data_size": 70000
+    },
+    {
+      "label": "salt 32",
+      "header": {
+        "format": 2,
+        "id": "nDmervg9j_zkAir4Rms6gkfhj4724p4LVGLS6Dd89mA",
+        "last_tx": "ByZFZIOiweAEI0JhgJ--3QEgP159nLva-R08W3qZuNf2GjlYd5a11PMXNlV0k7LR",
+        "owner": "tkOL2U1DX_kpPzWO05ytrS0DDhCuAlQ5vGcCSJJ7kUt6PFixrQR7DAWaPSUQc7Z_TapZJd3pB-OfpLUIK2lMLY5wZNT5bljavWqiFcegmYSd0_k4ZtFJoMzWMsDKvoQHeZVj9f_jhUclQva8QgVlxPpzb9CySBYBc6yPzHUtof-2HeVNFNGn62gAilDQT8z5JBK0fmrQzPnrxFFSEL9LC310cKf-yOs0oeTSUU27AP61ZA5ixIwqUXfxiBxe1bFJndkV5bEzC7iIDxFuJ5ZzSQX6-0hpX1apUYvc4Q0jtYeS4zovlwq-pp261rUF-a4UzwkANmNjPgoXQoHdhxrlL6FEQo3S5yRSwJ9oTJnPzNdP1_29moGKHSE_WQoqUUrR7d-RDd1xUN0nFUx2sT_0t_fxN91vlkaFmvFEvbp11cb8dk5KuaaxBgwgN3z3EQGlxFtAMpkeDBn5X_ngY3OnEpKDbEIQnJciUbKuJT1_EcMfbbLJP9TDPnlz6K8Kh6VVVo8uX9Ey7fmlCh0aM2lRw9NK9i4pDzxajapSyY9FjYCxcMDzAcbK-6T-3rxAvvcOCNTnAAi3-mJ3-MtVU8FIC58Q3MrwNfG04b_7d1ikD5rPjFqZKLoHxy8c2DP0enXZKvVlam_nzHflUgtlFjfPb7_QPWncxlXgprLasF7QM_U",
+        "tags": [
+          {
+            "name": "Q29udGVudC1UeXBl",
+            "value": "dGV4dC9jc3Y"
+          },
+          {
+            "name": "QXBw",
+            "value": "NjUyOS1jbGllbnQtdmVjdG9y"
+          }
+        ],
+        "target": "",
+        "quantity": "0",
+        "data": "",
+        "data_size": "70000",
+        "data_root": "axQgRd_lqNNedSxjnM3dUU3DfE4WTyF7AJovFOx_nZc",
+        "reward": "123456789",
+        "signature": "lMdw-FlN-1tsC18PlEcSWSjEG8nEF1boMcvWEvGtSz1baf807UN6ILXE4ZK2EXMPdu9g8mP3KIwvQyRsP4J2U4eG5rgX9Hbb7u5WQXWAsN2k7Ajgq-ws_EnKRroGPHiUWbN-h4KkTH_q3u2id9Lm8N7yV8Tws_5wZLdWk0umTKSkOm_gHcvm4Qo8xOojE1_o2_BwCY8tu6b3saeqhK91MvuyNOW9tf-UKOrZTHcrqc9mgGjyKtYX2TALd-XgXnh5oR8ZDlYSRz_BpPOi7EykPpBe-Unn0rInhhmYSUbJQJY-Lh3Y3UA4dOuY6p1DwENeIwd4n0BkjUeFh2-2kF-Pp3EishMiV9WqO_Bwi6aTyKoYB9fxiuldQLWaOLR-DII0ysZGU-4Xzee0SzbSC_yxYbDJCWlCoiaTbVZf-LDf9h-jUAeSupmZwEnwS_R0HnGI8HAaBxa7oeUr4izzx3ZX28dAANbvKang8jW1VcTV2orY9zUQhcNO05vKTMCiRSA4uUbKf_dov9hjTpWtdcd6erzWyotYerdG2kcnHP7QvkAtMgJPrGxr1RozJt2LXNKfRViewQmaTV3UUX82JMVAPD4_LOA6qyJX6wvS414xSUOEbe5I9ZH_ssoIfcVZwA1yj3mqSakdjguXVgDxPrRLqJyVjicKgULUlNZU-TkrPXI"
+      },
+      "data_size": 70000
+    },
+    {
+      "label": "salt 0",
+      "header": {
+        "format": 2,
+        "id": "mx8FCXwrOFuwRZsBuGQY3cUZ05F0c6-z3R4tTZ2H2c0",
+        "last_tx": "ByZFZIOiweAEI0JhgJ--3QEgP159nLva-R08W3qZuNf2GjlYd5a11PMXNlV0k7LR",
+        "owner": "tkOL2U1DX_kpPzWO05ytrS0DDhCuAlQ5vGcCSJJ7kUt6PFixrQR7DAWaPSUQc7Z_TapZJd3pB-OfpLUIK2lMLY5wZNT5bljavWqiFcegmYSd0_k4ZtFJoMzWMsDKvoQHeZVj9f_jhUclQva8QgVlxPpzb9CySBYBc6yPzHUtof-2HeVNFNGn62gAilDQT8z5JBK0fmrQzPnrxFFSEL9LC310cKf-yOs0oeTSUU27AP61ZA5ixIwqUXfxiBxe1bFJndkV5bEzC7iIDxFuJ5ZzSQX6-0hpX1apUYvc4Q0jtYeS4zovlwq-pp261rUF-a4UzwkANmNjPgoXQoHdhxrlL6FEQo3S5yRSwJ9oTJnPzNdP1_29moGKHSE_WQoqUUrR7d-RDd1xUN0nFUx2sT_0t_fxN91vlkaFmvFEvbp11cb8dk5KuaaxBgwgN3z3EQGlxFtAMpkeDBn5X_ngY3OnEpKDbEIQnJciUbKuJT1_EcMfbbLJP9TDPnlz6K8Kh6VVVo8uX9Ey7fmlCh0aM2lRw9NK9i4pDzxajapSyY9FjYCxcMDzAcbK-6T-3rxAvvcOCNTnAAi3-mJ3-MtVU8FIC58Q3MrwNfG04b_7d1ikD5rPjFqZKLoHxy8c2DP0enXZKvVlam_nzHflUgtlFjfPb7_QPWncxlXgprLasF7QM_U",
+        "tags": [
+          {
+            "name": "Q29udGVudC1UeXBl",
+            "value": "dGV4dC9jc3Y"
+          },
+          {
+            "name": "QXBw",
+            "value": "NjUyOS1jbGllbnQtdmVjdG9y"
+          }
+        ],
+        "target": "",
+        "quantity": "0",
+        "data": "",
+        "data_size": "70000",
+        "data_root": "axQgRd_lqNNedSxjnM3dUU3DfE4WTyF7AJovFOx_nZc",
+        "reward": "123456789",
+        "signature": "IgpD9qDDK5cRLZjnbqTj7ViPKoWNhy_iv0V91JepE1QmA2C7n1BwjTvZCNnaEp-XXk34LFKuC_pGccDkf5-PllRusMj5xpYdKjG9VU0BJL5tVsjoY5sVLYCjeYv4co6TeNb5k9QDu6H-2q1P26Otrt29StFnnuhIecmXS6uQa8itWKMBVoBY0VLk391aYu1guYVciCnY4b-N_WPVGnID-QVlCp5ORjdaon2yXykSTt-gEfjPlfB4Og_WNQqiLhF9yK-p9jRq-H4mKVOixG2ve78R1TBWt1sTwNwdJd-OX_lI7RoCq4pcXcVGbNENpTHwOqt-ZrASCf2JMUmAPewZVkQpncQzK7XetmUJE7E7MMruK_Z7kRZZReHSSmj46udnCvpLfC3IyK89_uQ3TcJxD3rdTz0LevTRsaNyKCDn526-ZxtNXfUdQVU1KJfGrhj0_9qElvDKlOotVzvUsJjDLk9FDWw2Cnqz5ipA0VoM3VpQ3A8tc3PCitSpiPoEdVjSO-PVvq3QCjfKrQNsqlRQ6zDyeH1nIDbpMvHDXaRvC1X4wdcszz48dCZw2Ih999ohttVeERRtVNRWUBcbJF9FqHa-0Nw6e_YoKVuPB9m2kjDudvN_wkwp2d6_yfVf_oKJGxd2Pl74IlkOwX5t9clXCmwSkmNImHPF82dxHAAanTw"
+      },
+      "data_size": 70000
+    },
+    {
+      "label": "transfer",
+      "header": {
+        "format": 2,
+        "id": "-aHZxrQRLGhJTkyA-jeBVBFkpmEDrcNisLKdThEuKdo",
+        "last_tx": "ByZFZIOiweAEI0JhgJ--3QEgP159nLva-R08W3qZuNf2GjlYd5a11PMXNlV0k7LR",
+        "owner": "tkOL2U1DX_kpPzWO05ytrS0DDhCuAlQ5vGcCSJJ7kUt6PFixrQR7DAWaPSUQc7Z_TapZJd3pB-OfpLUIK2lMLY5wZNT5bljavWqiFcegmYSd0_k4ZtFJoMzWMsDKvoQHeZVj9f_jhUclQva8QgVlxPpzb9CySBYBc6yPzHUtof-2HeVNFNGn62gAilDQT8z5JBK0fmrQzPnrxFFSEL9LC310cKf-yOs0oeTSUU27AP61ZA5ixIwqUXfxiBxe1bFJndkV5bEzC7iIDxFuJ5ZzSQX6-0hpX1apUYvc4Q0jtYeS4zovlwq-pp261rUF-a4UzwkANmNjPgoXQoHdhxrlL6FEQo3S5yRSwJ9oTJnPzNdP1_29moGKHSE_WQoqUUrR7d-RDd1xUN0nFUx2sT_0t_fxN91vlkaFmvFEvbp11cb8dk5KuaaxBgwgN3z3EQGlxFtAMpkeDBn5X_ngY3OnEpKDbEIQnJciUbKuJT1_EcMfbbLJP9TDPnlz6K8Kh6VVVo8uX9Ey7fmlCh0aM2lRw9NK9i4pDzxajapSyY9FjYCxcMDzAcbK-6T-3rxAvvcOCNTnAAi3-mJ3-MtVU8FIC58Q3MrwNfG04b_7d1ikD5rPjFqZKLoHxy8c2DP0enXZKvVlam_nzHflUgtlFjfPb7_QPWncxlXgprLasF7QM_U",
+        "tags": [],
+        "target": "ByZFZIOiweAEI0JhgJ--3QEgP159nLva-R08W3qZuNc",
+        "quantity": "1000000",
+        "data": "",
+        "data_size": "0",
+        "data_root": "",
+        "reward": "42",
+        "signature": "lk2wCyMciEwTrle2i9pQXg7DveUrC3jAFr9vW8RSciBpIZbX-59bQOid5KNHqoaDFaqN78HkSJQ9B6pofAUC4Iw7tVeeajO-iD3yD9rI9dvx0ilUdd60sLKEdCMfClubHgRj3MGAk64CAAc138MAcaXhnGl6FVSz3rp62O-tg2L35XLkqPWuT9-0QcmqbqtNDKZgCUUklPHgCR27HHEPx8M4eBf5oOfj_wJzGK7LvSjg9P3q2ShA7iI0BQZ5xWi1szhF6rIpqVdgH14mxcHJXIlNtWg2kFz4xwFYZEWZ69NZicCxrMaUkjkA3d40MRA_XeHi-UyqdEMNCpwW2wmjQqfV7tJnFQZv4j3EVfR-aHkIJQL3FUDri_y-jbg_OccRDfeGcNUUauQDaYncvor5MjfWo8Yj2X9p09ZZOg0JMqD59Jikpao3DM8IyhFIe5O7kV3qXRsGiVafrgMC7JLMn_iv6diBlozH_BxJ_uLsWdpxMl17werJHHqRiLquEUm-Tf3w1QcZOfI4L2nVBMFaCKvsx5giBuLcmRqV0Ouwd1L00aZvqauU-BQrVqNQr38rMK9jHaIzE4R-CG7fwJ_Q3kZ1139d8Lcp2zqqeldJcNbeHvKhuts22mp_fqrc1Rhf1BdsTZbVfhhgDhxBI_bksTl2OCedcLDMiRFj10Lh8a8"
+      },
+      "data_size": 0
+    }
+  ]
+}

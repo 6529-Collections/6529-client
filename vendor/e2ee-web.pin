@@ -1,0 +1,9 @@
+# The public source of the web's encrypted-media code, used by the blob
+# interop tests (tools/blob-interop). scripts/check_mls_vendor.py checks every
+# file below against this commit, byte for byte (git blob ids).
+repo 6529-Collections/6529seize-frontend
+commit 9bf2f8a1d9614b1a8ffe4e934da36d9082eba565
+file lib/e2ee/media.ts vendor/e2ee-web/media.ts
+file lib/e2ee/bytes.ts vendor/e2ee-web/bytes.ts
+file lib/e2ee/payload.ts vendor/e2ee-web/payload.ts
+file lib/e2ee/imported-payload.ts vendor/e2ee-web/imported-payload.ts

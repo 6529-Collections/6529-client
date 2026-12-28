@@ -1,0 +1,47 @@
+version: 2
+# Weekly, with a 7-day cooldown: a release must be at least a week old before
+# Dependabot proposes it, matching the frontend's pnpm minimumReleaseAge
+# (10080 minutes). Security updates are not delayed by the cooldown.
+updates:
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "08:00"
+      timezone: "Etc/UTC"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+    commit-message:
+      prefix: "deps"
+    # The vendored MLS crate's dependencies must match the web build's lock
+    # (vendor/PROVENANCE.md); they move only with a re-vendor.
+    ignore:
+      - dependency-name: "openmls*"
+      - dependency-name: "tls_codec*"
+      - dependency-name: "hpke-rs*"
+      - dependency-name: "libcrux*"
+      # Our own crates also use these two at the versions the vendored MLS
+      # device locks (docs/dependencies.md), so nothing new is compiled or
+      # audited. Any move, a patch included, breaks the lock parity test
+      # (crates/mls/tests/lock_parity.rs), and a breaking line would also add
+      # a second copy and fail cargo vet. They move only with a re-vendor.
+      - dependency-name: "aes-gcm"
+      - dependency-name: "num-bigint"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "08:00"
+      timezone: "Etc/UTC"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+    commit-message:
+      prefix: "ci"

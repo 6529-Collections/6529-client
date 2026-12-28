@@ -1,0 +1,94 @@
+# cargo-deny: the advisory, ban, licence and source gates. CI runs
+#
+#   cargo deny --locked check advisories bans licenses sources
+#
+# with a pinned cargo-deny (.github/workflows/ci.yml) against the RustSec
+# advisory database as it is at run time, so a new advisory against any crate
+# in Cargo.lock fails the build until it is fixed or listed below with a
+# reason.
+
+[graph]
+# Every feature of every workspace crate, so opt-in features are checked too.
+all-features = true
+
+[advisories]
+# Vulnerabilities, unsound and unmaintained crates anywhere in the graph fail
+# the check; so do yanked versions. Every ignore needs a reason and a date.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+ignore = [
+    # 2026-12-18. ed25519-dalek 2 requires the 4.x line. In 4.1.3 build.rs
+    # sets cfg(nightly) only on a nightly compiler. src/backend/mod.rs
+    # requires it for AVX-512. The pinned stable compiler excludes that code.
+    # The bans below and crates/mls/tests/lock_parity.rs guard this exception.
+    # Remove it when ed25519-dalek 2 and the legacy device no longer need 4.x.
+    { id = "RUSTSEC-2026-0620", reason = "4.1.3 on stable excludes the affected backend. The 5.x copy uses 5.1.0." },
+    # crypto-bigint 0.5.5 (2026-11-07), through p256 and p384 (ecdsa 0.16,
+    # elliptic-curve 0.13) in openmls_rust_crypto and hpke-rs-rust-crypto,
+    # which the vendored web MLS device (vendor/mls-wasm) pins exactly as the
+    # web build does. Its only suites are 0x004F and 0x004E (D172), both
+    # Ed25519 signatures and X-Wing (ML-KEM-768 + X25519) key exchange, so
+    # no P-256 or P-384 secret operation runs. No fixed 0.5 release exists;
+    # the web's own build has the same exposure (reported to its
+    # maintainers). The client's own secp256k1 code uses k256 0.14 and
+    # crypto-bigint 0.7.10, which are fixed.
+    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 only under OpenMLS's unused P-256/P-384 paths; suites 0x004F and 0x004E use Ed25519 and X-Wing" },
+    # proc-macro-error2 (unmaintained), a build-time macro crate under
+    # hax-lib-macros (libcrux-sha3, used by the vendored MLS device's ML-KEM).
+    # It runs only at compile time.
+    { id = "RUSTSEC-2026-0173", reason = "build-time macro under libcrux's hax-lib; no runtime code" },
+]
+
+[licenses]
+# Every crate must be under a licence below, or offer one in an OR
+# expression. All are permissive or file-level copyleft (MPL-2.0). A new
+# licence fails the check until it is reviewed and added here.
+confidence-threshold = 0.93
+# The list is the policy for crates to come, so unused entries are fine.
+unused-allowed-license = "allow"
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "MIT",
+    "MIT-0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "0BSD",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+
+[licenses.private]
+# Check unpublished workspace crates as well.
+ignore = false
+
+[bans]
+# Duplicate versions are left to review; wildcard requirements are not
+# allowed (every dependency is pinned, docs/dependencies.md).
+multiple-versions = "allow"
+wildcards = "deny"
+# Path dependencies (the workspace's own crates and vendor/) carry no version.
+allow-wildcard-paths = true
+deny = [
+    { name = "curve25519-dalek", version = "<4.1.3", reason = "Only 4.1.3 on stable qualifies for the backend exception" },
+    { name = "curve25519-dalek", version = ">4.1.3, <5.1.0", reason = "Require the fixed backend for 5.x" },
+    # OpenSSL: TLS is rustls only, so one audited TLS stack ships.
+    { crate = "openssl-sys", reason = "TLS is rustls only" },
+    { crate = "openssl", reason = "TLS is rustls only" },
+]
+
+[sources]
+# crates.io only. A crate from another registry or from a git repository
+# fails the check until it is reviewed and listed here. Vendored crates are
+# path dependencies, not sources.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

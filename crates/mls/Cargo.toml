@@ -1,0 +1,19 @@
+[package]
+name = "client-mls"
+description = "End-to-end encryption for the 6529 client: the web's OpenMLS device (vendor/mls-wasm, ciphersuite 0x004F, X-Wing hybrid post-quantum) used natively, so desktop and web speak one protocol from one implementation (C63 (a))"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The frontend's native/mls-wasm, vendored byte for byte (vendor/PROVENANCE.md).
+mls-wasm = { path = "../../vendor/mls-wasm" }
+serde_json = "=1.0.157"
+
+[dev-dependencies]
+client-codec = { path = "../codec" }

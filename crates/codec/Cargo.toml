@@ -1,0 +1,25 @@
+[package]
+name = "client-codec"
+description = "Wire formats shared by the 6529 client core and signer: canonical JSON, EIP-191/EIP-712 hashing, the sign-in and device-grant messages, the interim signed event, the sanctions list and its release envelope, the signer IPC messages. Pure: no I/O, no clock"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+# Every version is pinned exactly; reasons in docs/dependencies.md.
+[dependencies]
+k256 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "std"] }
+sha3 = "=0.12.0"
+sha2 = "=0.11.1"
+hmac = "=0.13.0"
+ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std", "zeroize"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+
+[dev-dependencies]
+# Fresh keys in tests instead of fixed values; the same pin as the signer.
+getrandom = "=0.4.3"

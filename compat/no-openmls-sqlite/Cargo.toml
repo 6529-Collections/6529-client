@@ -1,0 +1,16 @@
+[package]
+name = "openmls_sqlite_storage"
+version = "0.3.0"
+description = "Build guard for an unused OpenMLS provider in 6529 Core"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[lib]
+path = "lib.rs"
+
+# Cargo resolves these optional feature references in OpenMLS 0.9.1.
+[features]
+draft-ietf-mls-pq-ciphersuites = []
+extensions-draft = []
+virtual-clients-draft = []

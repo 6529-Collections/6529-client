@@ -1,0 +1,215 @@
+{
+  "source": "frontend lib/e2ee/attachment-name.ts (safeAttachmentName), run on Node v24.16.0",
+  "vectors": [
+    {
+      "raw": "holiday.png",
+      "fallback": "fallback",
+      "safe": "holiday.png"
+    },
+    {
+      "raw": "../../etc/passwd",
+      "fallback": "fallback",
+      "safe": "_.._etc_passwd"
+    },
+    {
+      "raw": "evil\u202egnp.exe",
+      "fallback": "fallback",
+      "safe": "evilgnp.exe"
+    },
+    {
+      "raw": "isolate\u2066d\u2069.txt",
+      "fallback": "fallback",
+      "safe": "isolated.txt"
+    },
+    {
+      "raw": "arabic\u061cmark.pdf",
+      "fallback": "fallback",
+      "safe": "arabicmark.pdf"
+    },
+    {
+      "raw": "zero\u200bwidth\ufeff.doc",
+      "fallback": "fallback",
+      "safe": "zerowidth.doc"
+    },
+    {
+      "raw": "tab\there.txt",
+      "fallback": "fallback",
+      "safe": "tabhere.txt"
+    },
+    {
+      "raw": "e\u0301te\u0301.txt",
+      "fallback": "fallback",
+      "safe": "\u00e9t\u00e9.txt"
+    },
+    {
+      "raw": "\u202e",
+      "fallback": "fallback",
+      "safe": "fallback"
+    },
+    {
+      "raw": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.pdf",
+      "fallback": "file",
+      "safe": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.pdf"
+    },
+    {
+      "raw": "",
+      "fallback": "file",
+      "safe": "file"
+    },
+    {
+      "raw": "   ",
+      "fallback": "file",
+      "safe": "file"
+    },
+    {
+      "raw": "...",
+      "fallback": "file",
+      "safe": "file"
+    },
+    {
+      "raw": " .hidden. ",
+      "fallback": "file",
+      "safe": "hidden"
+    },
+    {
+      "raw": "name.",
+      "fallback": "file",
+      "safe": "name"
+    },
+    {
+      "raw": "/",
+      "fallback": "file",
+      "safe": "_"
+    },
+    {
+      "raw": "\\\\server\\share",
+      "fallback": "file",
+      "safe": "_server_share"
+    },
+    {
+      "raw": "a/\\b",
+      "fallback": "file",
+      "safe": "a_b"
+    },
+    {
+      "raw": "a   b",
+      "fallback": "file",
+      "safe": "a b"
+    },
+    {
+      "raw": "a__b",
+      "fallback": "file",
+      "safe": "a_b"
+    },
+    {
+      "raw": "a _ b",
+      "fallback": "file",
+      "safe": "a _ b"
+    },
+    {
+      "raw": "photo .jpg",
+      "fallback": "file",
+      "safe": "photo .jpg"
+    },
+    {
+      "raw": "  spaced  name  .txt  ",
+      "fallback": "file",
+      "safe": "spaced name .txt"
+    },
+    {
+      "raw": "a\u00a0\u2003\u3000b",
+      "fallback": "file",
+      "safe": "a b"
+    },
+    {
+      "raw": "line\u2028sep\u2029x",
+      "fallback": "file",
+      "safe": "line sep x"
+    },
+    {
+      "raw": "vt\u000bff\fcr\rlf\n.txt",
+      "fallback": "file",
+      "safe": "vtffcrlf.txt"
+    },
+    {
+      "raw": "mongolian\u180evowel.txt",
+      "fallback": "file",
+      "safe": "mongolian\u180evowel.txt"
+    },
+    {
+      "raw": "nel\u0085c1\u009bdel\u007f.txt",
+      "fallback": "file",
+      "safe": "nelc1del.txt"
+    },
+    {
+      "raw": "lrm\u200erlm\u200f.txt",
+      "fallback": "file",
+      "safe": "lrmrlm.txt"
+    },
+    {
+      "raw": "lre\u202apdf\u202clro\u202d.txt",
+      "fallback": "file",
+      "safe": "lrepdflro.txt"
+    },
+    {
+      "raw": "ok\u200dzwj\u200cznj.txt",
+      "fallback": "file",
+      "safe": "ok\u200dzwj\u200cznj.txt"
+    },
+    {
+      "raw": "\u1100\u1161\u11a8.txt",
+      "fallback": "file",
+      "safe": "\uac01.txt"
+    },
+    {
+      "raw": "A\u030a.png",
+      "fallback": "file",
+      "safe": "\u00c5.png"
+    },
+    {
+      "raw": "\u212b.png",
+      "fallback": "file",
+      "safe": "\u00c5.png"
+    },
+    {
+      "raw": "\ufb01le.txt",
+      "fallback": "file",
+      "safe": "\ufb01le.txt"
+    },
+    {
+      "raw": "r\u00e9sum\u00e9.pdf",
+      "fallback": "file",
+      "safe": "r\u00e9sum\u00e9.pdf"
+    },
+    {
+      "raw": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00.png",
+      "fallback": "file",
+      "safe": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00.png"
+    },
+    {
+      "raw": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "fallback": "file",
+      "safe": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "raw": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.abcdefghijklmnop",
+      "fallback": "file",
+      "safe": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "raw": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.abcdefghijklmno",
+      "fallback": "file",
+      "safe": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.abcdefghijklmno"
+    },
+    {
+      "raw": ".aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "fallback": "file",
+      "safe": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "raw": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_____.txt",
+      "fallback": "file",
+      "safe": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.txt"
+    }
+  ]
+}

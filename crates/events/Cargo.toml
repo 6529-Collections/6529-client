@@ -1,0 +1,22 @@
+[package]
+name = "client-events"
+description = "Signed events for the 6529 client core and relays: verification of today's v1 interim events and their grants with reasons (R16 section 6 steps 1-3), the drop-level verdict the web shows, and the P33 merge rules as pure functions. No I/O, no clock, no SQLite or network crates, so relays and a WebAssembly build can use it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+# Every version is pinned exactly; reasons in docs/dependencies.md.
+[dependencies]
+client-codec = { path = "../codec" }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+
+[dev-dependencies]
+# Test fixtures sign with public test keys; verification never signs.
+k256 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "std"] }
+ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std", "zeroize"] }

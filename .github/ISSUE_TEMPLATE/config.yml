@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security issue privately
+    url: https://6529.io
+    about: Send a direct message to @punk6529 or use the Security tab as described in SECURITY.md.

@@ -1,0 +1,130 @@
+{
+  "format": "kubo-cid-vectors-v1",
+  "kubo": "0.32.1",
+  "bytes": "byte i of a vector of size n is (31 * i + 7) mod 251",
+  "flags": {
+    "r17": "--cid-version=1 --raw-leaves --chunker=size-1048576",
+    "kubo_v0": "(none)",
+    "kubo_v1": "--cid-version=1",
+    "deep.v1_raw": "--cid-version=1 --raw-leaves --chunker=size-<chunk_size>",
+    "deep.v0": "--chunker=size-<chunk_size>"
+  },
+  "vectors": [
+    {
+      "size": 0,
+      "r17": "bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku",
+      "kubo_v0": "QmbFMke1KXqnYyBBWxB74N4c5SBnJMVAiMNRcGu6x1AwQH",
+      "kubo_v1": "bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku"
+    },
+    {
+      "size": 1,
+      "r17": "bafkreigkgwdvr5wspzwpiutssn4xpj2i7wedshnwphhnu7ohx4pqaxxipe",
+      "kubo_v0": "QmXC9WjuLo7EfydBdbWyvpGif62nrxbDCX2vcz9ZqLTQvV",
+      "kubo_v1": "bafkreigkgwdvr5wspzwpiutssn4xpj2i7wedshnwphhnu7ohx4pqaxxipe"
+    },
+    {
+      "size": 2,
+      "r17": "bafkreiaubwarxamxhgj57gnywf2cwob2xa7w6uv7pl4fbajopo5af7yr3i",
+      "kubo_v0": "QmYDNUv7fuv2gBXr5WoUEFMkSbAXBEuybt2yorRwiiwVb1",
+      "kubo_v1": "bafkreiaubwarxamxhgj57gnywf2cwob2xa7w6uv7pl4fbajopo5af7yr3i"
+    },
+    {
+      "size": 1000,
+      "r17": "bafkreiaaqve5st5hdz5ausb5qq4a2bnjeoslddtzxipyvdo2zerzk3js54",
+      "kubo_v0": "Qmeg4t1d1Smno7xVHW3AWmtmjU3ouXvCiLegmHdQztLGmY",
+      "kubo_v1": "bafkreiaaqve5st5hdz5ausb5qq4a2bnjeoslddtzxipyvdo2zerzk3js54"
+    },
+    {
+      "size": 262143,
+      "r17": "bafkreiaakdbr3mk3i2fyatdvfsyktszyq74pjcglkrozlwyc4xyjg4bowi",
+      "kubo_v0": "Qmbt2BGQkBLh8BareaSdxj1G8MqcSX5CUcUudpM57owEUk",
+      "kubo_v1": "bafkreiaakdbr3mk3i2fyatdvfsyktszyq74pjcglkrozlwyc4xyjg4bowi"
+    },
+    {
+      "size": 262144,
+      "r17": "bafkreieiuj5mzeuqor24l4lmo2yumm6665yv4gq7ozzp2nrfmqrjyboosy",
+      "kubo_v0": "QmNjsPT1urL55WXngMVgvZrn2apSux229uFBoAgmKTtjAd",
+      "kubo_v1": "bafkreieiuj5mzeuqor24l4lmo2yumm6665yv4gq7ozzp2nrfmqrjyboosy"
+    },
+    {
+      "size": 262145,
+      "r17": "bafkreiblxnlqct76zfl7mh3fq22e5anlpqc6crgk7m24nsem626dfqk6s4",
+      "kubo_v0": "QmP8yTqWQcb3qVoBcdE4pTUzxh9kazndg5ELrbXBmdj17M",
+      "kubo_v1": "bafybeich6cqd6yabw3cku6edwmz4rvwe275nx2l6ootvc2bpbt5bdvarua"
+    },
+    {
+      "size": 1048575,
+      "r17": "bafkreiauirw5jfdr3utdyr4krpksb7zmja4lvf5rlnfvhkxmme2w6j5qha",
+      "kubo_v0": "Qmcp2uM9C1ZP5o9C2HYNSS1YSuUsDzJa4EarQX1VKcx67u",
+      "kubo_v1": "bafybeia7yy5rdtrrnxphta4zbr5b2nxjrhmzxypaacyvhxbhvhkbdwbzby"
+    },
+    {
+      "size": 1048576,
+      "r17": "bafkreia4lg4goabhhbaug6a2rkf76lz3is6yqggq6u5rhmdeyi3vugx6ha",
+      "kubo_v0": "QmfP6GjfZnzRi5Lj1AYF4HurNVhebyeRvCdDnd8VVeCP32",
+      "kubo_v1": "bafybeihui4agg3d5vku5qnjg6luskvvue7twfha5k4uw4mowbowx4i6uke"
+    },
+    {
+      "size": 1048577,
+      "r17": "bafybeiaqfhzf4fft5arkdimw7quirxuglvotfah44yawdjg6zujvn6lidu",
+      "kubo_v0": "QmQVP9EFfJCScLnxzdd7nnhZAnrBwTZzkxbn3gBXQgGvVw",
+      "kubo_v1": "bafybeif2xviw75yv6mv4lacvaw524pyhgpdg46witm5wd564tjht626rd4"
+    },
+    {
+      "size": 2097152,
+      "r17": "bafybeicb6q7sucuq73kmsnn5wtmpwgrx3g22lobboaj4euq7adegd5rbem",
+      "kubo_v0": "QmQ4MsSDw7QbYLCCqhnF9WSXFeKtZekuxnr5ZuBdqUNCph",
+      "kubo_v1": "bafybeifssc4hhqzl53zuvtc7zsvur7zda72pxaszmc5n7qugnsyebninjq"
+    },
+    {
+      "size": 3158073,
+      "r17": "bafybeiakgdmyxe43o5z7c6xs6c7pf6ya6clzyqg5rmfhmo4mccli64ev4u",
+      "kubo_v0": "QmRkghwEEyjsdYJKiLskTZDWjQEK2wWn5DD5ZA5BXjSqJy",
+      "kubo_v1": "bafybeibxu56uk4xfhmsl6d6iw4zvyt36v233qw3eekad6hl3ct4eegw65y"
+    },
+    {
+      "size": 5242880,
+      "r17": "bafybeig4magrp3m4ttubgzzn473nwrc3t2dtpcdtuzdnkftgppe2ehif3u",
+      "kubo_v0": "QmWF3zu3VE1miPqR2arocFXHBJ9EeNDeMvHs7Xz6YqV3HW",
+      "kubo_v1": "bafybeidzjcl7chp7knoraxnjthvkzsxitenrzasjpiincorogd2vwd753m"
+    }
+  ],
+  "deep": [
+    {
+      "size": 51300,
+      "chunk_size": 256,
+      "v1_raw": "bafybeiaxrcsrfzpanhkamdrv67hsu4pmbrj4svefv2ouaajoafpr4oiraq",
+      "v0": "QmSx49zCMc7mv59c2V61JaBVgFXYps6VeDkE1pQz57zcPm"
+    },
+    {
+      "size": 45000,
+      "chunk_size": 256,
+      "v1_raw": "bafybeib2ir3spccscvobeytarun6tyvjrpwnhipg2uipwmyjk4mf66h2hq",
+      "v0": "QmZjeKZxtrrCoEnVbwiJxCpB4ABNPcwvPG386vStxKNRLG"
+    },
+    {
+      "size": 51300,
+      "chunk_size": 1024,
+      "v1_raw": "bafybeibjn32t7vydpaw7ohhcs7qiz5r7huojxnwjgowdyr3qvzdvc5tbza",
+      "v0": "QmZMfdUeLsspxvQf9zm6PyBGrWo878KG7jobHbwWLA8HXc"
+    },
+    {
+      "size": 30277,
+      "chunk_size": 1,
+      "v1_raw": "bafybeiaxh522xnfb2q4e3n4gcobppme3bst7h32naejrtisfbpxhhcbp4i",
+      "v0": "QmXwj45wQX9TTCZszmJ3JDYpyaby2uLUT3nC6oKH6EU4QT"
+    },
+    {
+      "size": 30276,
+      "chunk_size": 1,
+      "v1_raw": "bafybeidibfybasffvhgdo4uolvb4bctiatqymx3erxsp7aifnsjjlq6ua4",
+      "v0": "QmT1YpSyaijLPNsbnuKzuzRnYra8rqbbZTugfiA4BmJ2nB"
+    },
+    {
+      "size": 175,
+      "chunk_size": 1,
+      "v1_raw": "bafybeibjp7dk6exdl4nlze5kvwkxhqpasftlhqbeug5mru7jnhnspuk5xq",
+      "v0": "QmdCbXZw33ZNKRwceU8jxxm2AaFNxfkWh7VcDeksGWKzKE"
+    }
+  ]
+}

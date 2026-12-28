@@ -1,0 +1,47 @@
+[package]
+name = "client-e2ee"
+description = "The 6529 client's native end-to-end encryption engine (M2): a port of the web's lib/e2ee/engine on the shared OpenMLS device (client-mls, suite 0x004F), with device state encrypted at rest under a key in the OS keystore"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+# Every version is pinned exactly; reasons in docs/dependencies.md.
+[dependencies]
+client-codec = { path = "../codec" }
+# The HTTPS client for today's 6529.io API (the `/e2ee/*` routes).
+client-core = { path = "../core" }
+# The delivery signals: E2EE wake hints and resyncs from the live socket.
+client-transport = { path = "../transport" }
+# Encrypted attachments: 6529-e2ee-blob-v1 and EncryptedMediaRef (R17).
+client-content = { path = "../content" }
+# The shared OpenMLS device (vendor/mls-wasm), suite 0x004F.
+client-mls = { path = "../mls" }
+# Only for its keystore module (the OS keystore trait and Credential
+# Manager); nothing here talks to the signer process.
+client-signer = { path = "../signer" }
+# The encrypted state store (the same pin and build as client-core's store).
+rusqlite = { version = "=0.41.1", features = ["bundled"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+# AES-256-GCM for state at rest; already in the graph at this version
+# through the vendored MLS device.
+aes-gcm = "=0.10.3"
+# HKDF-SHA256 and SHA-256 for the history backup (the web's WebCrypto HKDF
+# and digest); both already in the graph at these versions.
+hkdf = "=0.13.0"
+sha2 = "=0.11.1"
+getrandom = "=0.4.3"
+zeroize = "=1.9.1"
+# Unicode NFC for received attachment names (the web's
+# safeAttachmentName); ICU4X, at the version already in Cargo.lock.
+icu_normalizer = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
+
+[dev-dependencies]
+# Test fixtures sign grants with public test keys; the engine never signs
+# with a wallet.
+k256 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "std"] }

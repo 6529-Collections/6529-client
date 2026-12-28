@@ -1,0 +1,27 @@
+[package]
+name = "client-transport"
+description = "Delivery for the 6529 client core (R16 section 12): the Transport, Orderer, Inbox and RightsSource ports, the Signal model, the LegacyAdapter over today's 6529.io REST and WebSocket contracts, the DeliveryManager (dedupe, outbox, cursors, gap repair, coverage) and a conformance suite with an in-memory mock relay"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+# Every version is pinned exactly; reasons in docs/dependencies.md.
+[dependencies]
+client-codec = { path = "../codec" }
+client-core = { path = "../core" }
+client-events = { path = "../events" }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+# The relay transport's WebSocket (the same pin and features as the core).
+tungstenite = { version = "=0.30.0", features = ["rustls-tls-webpki-roots"] }
+
+[dev-dependencies]
+# The tests' fixtures sign with fresh random keys; delivery never signs.
+k256 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "std"] }
+ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std", "zeroize"] }
+getrandom = "=0.4.3"

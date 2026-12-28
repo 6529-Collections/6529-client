@@ -1,0 +1,381 @@
+{
+  "format": "e2ee-blob-v1-web-vectors",
+  "source": "vendor/e2ee-web (frontend lib/e2ee), tools/blob-interop/peer.mjs vectors",
+  "plaintext": "byte i of a plaintext of size n is (31 * i + 7) mod 251",
+  "k": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  "n": "oKGio6Slpqeoqaqr",
+  "plaintext_chunk_bytes": 1048560,
+  "cases": [
+    {
+      "size": 0,
+      "chunks": [
+        {
+          "len": 16,
+          "sha256": "e9a94367579570adff59ad927a08eeffbc7d8524a2684e8076dad4c3023acb7d",
+          "b64": "Hzok60HPxvbcw+aDmwuEyg=="
+        }
+      ],
+      "ciphertext_sha256": "e9a94367579570adff59ad927a08eeffbc7d8524a2684e8076dad4c3023acb7d"
+    },
+    {
+      "size": 1,
+      "chunks": [
+        {
+          "len": 17,
+          "sha256": "0c3f35aee12e5a42431eb411cd2ec50533f5afd379a75c4f82e09947340e1822",
+          "b64": "4e8C83H0DjZ/Ae2u+xIFBdg="
+        }
+      ],
+      "ciphertext_sha256": "0c3f35aee12e5a42431eb411cd2ec50533f5afd379a75c4f82e09947340e1822"
+    },
+    {
+      "size": 17,
+      "chunks": [
+        {
+          "len": 33,
+          "sha256": "ba434e8e42145cddbd7e7a1fb496e2fb7668b7f414dbb5204ff79e5cfe5ed5b0",
+          "b64": "4T45ScZpw19mRsWyh+V+A3FYMil0WRlLW0UGHahqYfP+"
+        }
+      ],
+      "ciphertext_sha256": "ba434e8e42145cddbd7e7a1fb496e2fb7668b7f414dbb5204ff79e5cfe5ed5b0"
+    },
+    {
+      "size": 1048559,
+      "chunks": [
+        {
+          "len": 1048575,
+          "sha256": "9aac0a25ea9a4f48b680838a011c7bc84ef09c885a217194bc2b3c5ba665f1f1"
+        }
+      ],
+      "ciphertext_sha256": "9aac0a25ea9a4f48b680838a011c7bc84ef09c885a217194bc2b3c5ba665f1f1"
+    },
+    {
+      "size": 1048560,
+      "chunks": [
+        {
+          "len": 1048576,
+          "sha256": "f9b00e4b6687cad36d45c2bdc9b53f64540e554822b7452558db6a29d0ca1dd2"
+        }
+      ],
+      "ciphertext_sha256": "f9b00e4b6687cad36d45c2bdc9b53f64540e554822b7452558db6a29d0ca1dd2"
+    },
+    {
+      "size": 1048561,
+      "chunks": [
+        {
+          "len": 1048576,
+          "sha256": "23ca98549b89109b3a27b545c1fad349e89d88280d0dcef4f1bd9987195422b8"
+        },
+        {
+          "len": 17,
+          "sha256": "b9111585ba03905dc50db9af92503ea6e260f62cbcaa34a0d944b15b900be3ce",
+          "b64": "Jx6DMBpiiuOPpbNWxmoAgEw="
+        }
+      ],
+      "ciphertext_sha256": "ae975f487711bcdf1743499cc2decf9ee05bdd88711d4f0a21006a11b65aac8c"
+    },
+    {
+      "size": 2098354,
+      "chunks": [
+        {
+          "len": 1048576,
+          "sha256": "e3a5989a3d6d43f0600339d66482fa8301e1070f8df7a6b7b03a0c7b8ed18c07"
+        },
+        {
+          "len": 1048576,
+          "sha256": "994bf22b2e469afc2241b9478bba842a8b6eaa7a608e4a598fa2d36e2296a1e4"
+        },
+        {
+          "len": 1250,
+          "sha256": "1fdde1af69cdb25ff1d8c74df697fb15eb3015699d21fcd8e8b428918b58b8c2"
+        }
+      ],
+      "ciphertext_sha256": "40b61167a1875a8dabfc2f8e8034f76a798bb7269987037738d93bcc66a982bf"
+    }
+  ],
+  "attachments": [
+    {
+      "label": "minimal",
+      "input": {
+        "blob": "0xabababababababababababababababab",
+        "k": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "n": "oKGio6Slpqeoqaqr",
+        "chunks": 1,
+        "mime": "image/png",
+        "size": 17,
+        "name": "a.png"
+      },
+      "web": {
+        "blob": "0xabababababababababababababababab",
+        "k": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "n": "oKGio6Slpqeoqaqr",
+        "chunks": 1,
+        "mime": "image/png",
+        "size": 17,
+        "name": "a.png"
+      }
+    },
+    {
+      "label": "dimensions",
+      "input": {
+        "blob": "0xabababababababababababababababab",
+        "k": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "n": "oKGio6Slpqeoqaqr",
+        "chunks": 1,
+        "mime": "image/png",
+        "size": 17,
+        "name": "a.png",
+        "w": 640,
+        "h": 480
+      },
+      "web": {
+        "blob": "0xabababababababababababababababab",
+        "k": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "n": "oKGio6Slpqeoqaqr",
+        "chunks": 1,
+        "mime": "image/png",
+        "size": 17,
+        "name": "a.png",
+        "w": 640,
+        "h": 480
+      }
+    },
+    {
+      "label": "null dimensions",
+      "input": {
+        "blob": "0xabababababababababababababababab",
+        "k": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "n": "oKGio6Slpqeoqaqr",
+        "chunks": 1,
+        "mime": "image/png",
+        "size": 17,
+        "name": "a.png",
+        "w": null,
+        "h": null
+      },
+      "web": {
+        "blob": "0xabababababababababababababababab",
+        "k": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "n": "oKGio6Slpqeoqaqr",
+        "chunks": 1,
+        "mime": "image/png",
+        "size": 17,
+        "name": "a.png"
+      }
+    },
+    {
+      "label": "r17 fields",
+      "input": {
+        "blob": "0xabababababababababababababababab",
+        "k": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "n": "oKGio6Slpqeoqaqr",
+        "chunks": 1,
+        "mime": "image/png",
+        "size": 17,
+        "name": "a.png",
+        "ct": {
+          "cid": "bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "size": 33
+        },
+        "pt_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "thumbhash": "1QcSHQRnh493V4dIh4eXh1h4kJUI"
+      },
+      "web": {
+        "blob": "0xabababababababababababababababab",
+        "k": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "n": "oKGio6Slpqeoqaqr",
+        "chunks": 1,
+        "mime": "image/png",
+        "size": 17,
+        "name": "a.png"
+      }
+    },
+    {
+      "label": "unicode name, 255 code points",
+      "input": {
+        "blob": "0xabababababababababababababababab",
+        "k": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "n": "oKGio6Slpqeoqaqr",
+        "chunks": 1,
+        "mime": "image/png",
+        "size": 17,
+        "name": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "web": {
+        "blob": "0xabababababababababababababababab",
+        "k": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "n": "oKGio6Slpqeoqaqr",
+        "chunks": 1,
+        "mime": "image/png",
+        "size": 17,
+        "name": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      }
+    },
+    {
+      "label": "name of 256 code points",
+      "input": {
+        "blob": "0xabababababababababababababababab",
+        "k": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "n": "oKGio6Slpqeoqaqr",
+        "chunks": 1,
+        "mime": "image/png",
+        "size": 17,
+        "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "web": null
+    },
+    {
+      "label": "mime of 255 UTF-16 units",
+      "input": {
+        "blob": "0xabababababababababababababababab",
+        "k": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "n": "oKGio6Slpqeoqaqr",
+        "chunks": 1,
+        "mime": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "size": 17,
+        "name": "a.png"
+      },
+      "web": {
+        "blob": "0xabababababababababababababababab",
+        "k": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "n": "oKGio6Slpqeoqaqr",
+        "chunks": 1,
+        "mime": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "size": 17,
+        "name": "a.png"
+      }
+    },
+    {
+      "label": "mime of 256 UTF-16 units",
+      "input": {
+        "blob": "0xabababababababababababababababab",
+        "k": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "n": "oKGio6Slpqeoqaqr",
+        "chunks": 1,
+        "mime": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "size": 17,
+        "name": "a.png"
+      },
+      "web": null
+    },
+    {
+      "label": "zero chunks",
+      "input": {
+        "blob": "0xabababababababababababababababab",
+        "k": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "n": "oKGio6Slpqeoqaqr",
+        "chunks": 0,
+        "mime": "image/png",
+        "size": 17,
+        "name": "a.png"
+      },
+      "web": null
+    },
+    {
+      "label": "fractional size",
+      "input": {
+        "blob": "0xabababababababababababababababab",
+        "k": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "n": "oKGio6Slpqeoqaqr",
+        "chunks": 1,
+        "mime": "image/png",
+        "size": 1.5,
+        "name": "a.png"
+      },
+      "web": null
+    },
+    {
+      "label": "unsafe size",
+      "input": {
+        "blob": "0xabababababababababababababababab",
+        "k": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "n": "oKGio6Slpqeoqaqr",
+        "chunks": 1,
+        "mime": "image/png",
+        "size": 9007199254740992,
+        "name": "a.png"
+      },
+      "web": null
+    },
+    {
+      "label": "negative width",
+      "input": {
+        "blob": "0xabababababababababababababababab",
+        "k": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "n": "oKGio6Slpqeoqaqr",
+        "chunks": 1,
+        "mime": "image/png",
+        "size": 17,
+        "name": "a.png",
+        "w": -1
+      },
+      "web": null
+    },
+    {
+      "label": "string width",
+      "input": {
+        "blob": "0xabababababababababababababababab",
+        "k": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "n": "oKGio6Slpqeoqaqr",
+        "chunks": 1,
+        "mime": "image/png",
+        "size": 17,
+        "name": "a.png",
+        "w": "1"
+      },
+      "web": null
+    },
+    {
+      "label": "uppercase blob hex",
+      "input": {
+        "blob": "0xABABABABABABABABABABABABABABABAB",
+        "k": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "n": "oKGio6Slpqeoqaqr",
+        "chunks": 1,
+        "mime": "image/png",
+        "size": 17,
+        "name": "a.png"
+      },
+      "web": null
+    },
+    {
+      "label": "short blob",
+      "input": {
+        "blob": "0xababababababababababababababab",
+        "k": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "n": "oKGio6Slpqeoqaqr",
+        "chunks": 1,
+        "mime": "image/png",
+        "size": 17,
+        "name": "a.png"
+      },
+      "web": null
+    },
+    {
+      "label": "bad base64 key",
+      "input": {
+        "blob": "0xabababababababababababababababab",
+        "k": "not base64!",
+        "n": "oKGio6Slpqeoqaqr",
+        "chunks": 1,
+        "mime": "image/png",
+        "size": 17,
+        "name": "a.png"
+      },
+      "web": null
+    },
+    {
+      "label": "missing name",
+      "input": {
+        "blob": "0xabababababababababababababababab",
+        "k": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "n": "oKGio6Slpqeoqaqr",
+        "chunks": 1,
+        "mime": "image/png",
+        "size": 17
+      },
+      "web": null
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+# The public source of the web's shipped MLS build (0x004F only), which the
+# interop tests run against. scripts/check_mls_vendor.py checks every file
+# below against this commit, byte for byte (git blob ids).
+repo 6529-Collections/6529seize-frontend
+commit 1f1fcc91bb31a8264777fe6674b278502f51ce32
+file public/e2ee/mls-wasm-c5dc4d96a05d6406.wasm vendor/mls-wasm-web/mls-wasm-c5dc4d96a05d6406.wasm
+file lib/e2ee/wasm/generated/mls_wasm.js vendor/mls-wasm-web/mls_wasm.js
+file lib/e2ee/wasm/generated/mls_wasm.d.ts vendor/mls-wasm-web/mls_wasm.d.ts
+file lib/e2ee/wasm/manifest.ts vendor/mls-wasm-web/manifest.ts

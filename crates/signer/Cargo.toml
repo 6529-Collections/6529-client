@@ -1,0 +1,39 @@
+[package]
+name = "client-signer"
+description = "The 6529 client signer: a separate process that holds device keys in the OS keystore, decodes every signing request into plain language, enforces allowlists and refuses blind signing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "client-signer"
+path = "src/main.rs"
+
+# Every version is pinned exactly; reasons in docs/dependencies.md.
+[dependencies]
+client-codec = { path = "../codec" }
+k256 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "std"] }
+ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std", "zeroize"] }
+getrandom = "=0.4.3"
+zeroize = "=1.9.1"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+# Arweave RSA-PSS signing: the ring already in the graph (through rustls).
+# Its RSA private-key operation is constant time; RustCrypto's rsa carries
+# the Marvin timing advisory (RUSTSEC-2023-0071) for exactly this operation.
+ring = { version = "=0.17.14", default-features = false, features = ["alloc"] }
+
+# Windows Credential Manager (CredReadW, CredWriteW, CredDeleteW): the
+# signer's only unsafe code, in src/keystore.rs.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
+
+[dev-dependencies]
+# The Arweave tests post through the content crate and verify with its
+# verifier (the readers' own checks).
+client-content = { path = "../content" }

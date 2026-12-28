@@ -1,0 +1,1 @@
+{"schema":"6529.sanctions-keys.v1","roles":{"sanctions":{"threshold":1,"keys":[{"keyid":"0x153dac7c6f679e5f8eba1a46f54904fe735dd28f","method":"eip191-secp256k1"}]}}}

@@ -1,0 +1,217 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly, so a new RustSec advisory or leaked-secret rule shows up even
+    # when nothing is merged.
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+# Nothing by default; each job asks for exactly what it needs.
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+  # Pinned tool versions and the sha256 of each release archive, checked
+  # before anything is unpacked.
+  CARGO_DENY_VERSION: "0.20.2"
+  CARGO_DENY_SHA256: "9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f"
+  CARGO_VET_VERSION: "0.10.3"
+  CARGO_VET_SHA256: "e83878b80913fbe43629c28768e14ab51f4e86a4ba8f9dd08cc25b8dbc503c19"
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+
+jobs:
+  fmt:
+    name: fmt
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - run: cargo fmt --all --check
+
+  clippy:
+    name: clippy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows first-class: the signer's keystore is Windows Credential
+        # Manager first.
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    # A hung test fails the job instead of holding a runner for the default
+    # 6 hours.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22.17.1'
+          package-manager-cache: false
+      - run: python scripts/fetch_interop.py
+      # Linux: the keystore tests use a real Secret Service, a throwaway GNOME
+      # Keyring on a private D-Bus session (scripts/with-secret-service.sh).
+      - name: Secret Service tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v dbus-run-session > /dev/null || ! command -v gnome-keyring-daemon > /dev/null || ! [ -x /usr/bin/secret-tool ]; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q --no-install-recommends dbus gnome-keyring libsecret-tools
+          fi
+      # The MLS interop tests run the web's committed WebAssembly build in
+      # Node (installed above); here a missing Node fails the
+      # run instead of skipping it. --no-fail-fast: one failing test binary
+      # must not hide the results of the others.
+      - run: cargo test --no-fail-fast --workspace --all-features --locked
+        if: runner.os != 'Linux'
+        env:
+          MLS_INTEROP_REQUIRED: "1"
+      - run: bash scripts/with-secret-service.sh cargo test --no-fail-fast --workspace --all-features --locked
+        if: runner.os == 'Linux'
+        env:
+          MLS_INTEROP_REQUIRED: "1"
+
+  # The socket suites (client-core's wsio and client-transport)
+  # under a 1,024 open-file soft limit, a common Linux default. The test job
+  # runs with 65,536, so a change that needs far more descriptors per link
+  # fails here on purpose, not by accident on some smaller host.
+  fd-limit:
+    name: fd-limit
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - run: ulimit -Sn 1024 && cargo test --no-fail-fast --locked --all-features -p client-core -p client-transport
+
+  deny:
+    name: deny
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Install cargo-deny (pinned, checksum verified)
+        run: |
+          set -euo pipefail
+          name="cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl"
+          curl -fsSL -o "$RUNNER_TEMP/$name.tar.gz" \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/$name.tar.gz"
+          echo "${CARGO_DENY_SHA256}  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP"
+          install -D -m 0755 "$RUNNER_TEMP/$name/cargo-deny" "$RUNNER_TEMP/bin/cargo-deny"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: cargo deny --locked check advisories bans licenses sources
+
+  vet:
+    name: vet
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Install cargo-vet (pinned, checksum verified)
+        run: |
+          set -euo pipefail
+          name="cargo-vet-x86_64-unknown-linux-gnu"
+          curl -fsSL -o "$RUNNER_TEMP/$name.tar.xz" \
+            "https://github.com/mozilla/cargo-vet/releases/download/v${CARGO_VET_VERSION}/$name.tar.xz"
+          echo "${CARGO_VET_SHA256}  $RUNNER_TEMP/$name.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/$name.tar.xz" -C "$RUNNER_TEMP"
+          install -D -m 0755 "$(find "$RUNNER_TEMP" -name cargo-vet -type f | head -n 1)" "$RUNNER_TEMP/bin/cargo-vet"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # --locked: use supply-chain/imports.lock as committed; no network
+      # fetch of audit sets during the check.
+      - run: cargo vet --locked
+
+  mls-vendor:
+    name: mls-vendor
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 scripts/fetch_interop.py
+      # Every vendored MLS file must equal the pinned public frontend commit.
+      - run: python3 scripts/check_mls_vendor.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  gitleaks:
+    name: gitleaks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history: a secret removed in a later commit is still
+          # leaked.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install gitleaks (pinned, checksum verified)
+        run: |
+          set -euo pipefail
+          name="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$name" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$name"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$name" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$name" -C "$RUNNER_TEMP" gitleaks
+      # A pull request scans the whole history it would merge (HEAD, the
+      # merge commit), with that history's own .gitleaks.toml. Pushes and the
+      # weekly run scan every branch, so a secret pushed anywhere still
+      # shows up. (gitleaks' default is every ref; with fetch-depth 0 that
+      # made each pull request fail on other branches' content.)
+      - name: Scan the full history
+        run: |
+          refs=--all
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then refs=HEAD; fi
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --exit-code 1 --log-opts="$refs" .

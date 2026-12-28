@@ -1,0 +1,5 @@
+# Stable Rust is required by the dependency policy.
+[toolchain]
+channel = "1.96.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

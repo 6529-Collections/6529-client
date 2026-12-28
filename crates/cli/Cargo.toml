@@ -1,0 +1,35 @@
+[package]
+name = "client-cli"
+description = "Command-line driver for the 6529 client core: sign in on staging, sync a wave, post, verify media. Tests the core end to end without a UI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "c6529"
+path = "src/main.rs"
+
+# Every version is pinned exactly; reasons in docs/dependencies.md.
+[dependencies]
+client-core = { path = "../core" }
+client-codec = { path = "../codec" }
+client-content = { path = "../content" }
+# The loopback API (`c6529 serve`, docs/serve.md).
+client-serve = { path = "../serve" }
+serde_json = "=1.0.157"
+
+[dev-dependencies]
+# The HTTP client the desktop host uses, against `c6529 serve`
+# (tests/serve.rs); the core's pin and features, so nothing new is built.
+ureq = { version = "=3.5.1", default-features = false, features = ["rustls", "gzip"] }
+
+# Process memory for the measurements (GetProcessMemoryInfo): one unsafe
+# call, in src/memory.rs. Win32_System_Console only for the Ctrl-Break test
+# of `c6529 serve` (tests/serve.rs, GenerateConsoleCtrlEvent).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_Console"] }

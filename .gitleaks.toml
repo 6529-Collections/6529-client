@@ -1,0 +1,45 @@
+# gitleaks: the default rules, plus an allowlist of PUBLISHED TEST VECTORS
+# only. Each value below is a well-known public test key used to check
+# byte compatibility with 6529.io; none controls anything real. Never add a
+# real secret here: rotate it instead.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Public test vectors (see crates/codec/tests/vectors/PROVENANCE.md)"
+regexes = [
+  # Hardhat's first test account (frontend app-grant vectors).
+  '''ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80''',
+  # RFC 8032 Ed25519 test 1 secret key (frontend DN1 vectors).
+  '''9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60''',
+  # The backend's sanctions-list-v1 release vectors: test key seeds (the key
+  # is keccak256 of the seed), named as such in the vector itself.
+  '''^6529-sanctions-test-key-[12]$''',
+]
+
+[[allowlists]]
+description = "MLS test vectors made by the web's test devices (crates/mls/tests/vectors)"
+regexes = [
+  # web-to-native.json: an entry's next_commit_key, a public bytes32 that
+  # the server sees and that goes into the entry digest.
+  '''^0x2f5ee0c23da3cacec67ba90eb454ca909af12817e65bb3a1db24bb959ff23bc2$''',
+  # web-to-native-004e.json: the same field on suite 0x004E, equally public.
+  '''^0x044f39418a9f44303812bdeff164d5ffc31b1301ca262d187661b1b1663507d6$''',
+]
+
+[[allowlists]]
+description = "Interim event vectors generated from the web's and backend's code (crates/events/tests/vectors/interim-v1)"
+regexes = [
+  # The RFC 8032 test 1 public key: the vectors' device key.
+  '''^0xd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a$''',
+  # The DN1 vectors' grant id: EIP-191 hash of "example grant message".
+  '''^0xe0b23044ded5e97599cd0d3f4ae0234df6aa13c90c633a9f12d9f597ea7f20bc$''',
+]
+
+[[allowlists]]
+description = "Crate names in Cargo.lock, not secrets"
+regexTarget = "match"
+regexes = [
+  # libcrux's libcrux-secrets crate (under ML-KEM): its name trips the generic-api-key rule.
+  '''^libcrux-secrets"''',
+]

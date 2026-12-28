@@ -1,0 +1,35 @@
+# Build output
+/target/
+**/*.rs.bk
+
+# Local data: stores, caches, media, measurement scratch
+/data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+/media-cache/
+
+# Secrets never live in files. These patterns are a backstop, not a place to
+# put them.
+.env
+.env.*
+*.pem
+*.key
+*.keystore
+secrets/
+
+# Local agent notes and editor state
+/.codex/
+/.claude/
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Tooling
+/sarif-results/
+node_modules/
+
+/vendor/mls-wasm-web*/*.wasm
