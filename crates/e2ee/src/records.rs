@@ -250,6 +250,10 @@ pub struct StoredGroup {
     pub roster_check_needed: bool,
     /// Seqs of this device's own messages (it cannot decrypt its own).
     pub sent_seqs: Vec<u64>,
+    /// This device's own sent edits, deletes and reactions by seq, until the
+    /// log reaches them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sent_changes: BTreeMap<u64, Payload>,
     pub read_seq: u64,
     pub created_at: i64,
     pub joined_at: i64,

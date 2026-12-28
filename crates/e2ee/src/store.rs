@@ -693,6 +693,7 @@ mod tests {
             self_update_requested: false,
             roster_check_needed: false,
             sent_seqs: vec![],
+            sent_changes: BTreeMap::new(),
             read_seq: 0,
             created_at: 0,
             joined_at: 0,
@@ -702,6 +703,13 @@ mod tests {
             successor: None,
             predecessor: None,
         }
+    }
+
+    #[test]
+    fn a_group_record_without_sent_changes_still_opens() {
+        let old = serde_json::to_value(group()).unwrap();
+        assert!(old.get("sentChanges").is_none());
+        assert_eq!(serde_json::from_value::<StoredGroup>(old).unwrap(), group());
     }
 
     fn message(id: &str, seq: u64, text: &str) -> StoredMessage {

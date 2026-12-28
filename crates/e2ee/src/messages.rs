@@ -185,6 +185,41 @@ pub fn apply_payload(rt: &mut GroupRuntime, payload: &Payload, meta: &PayloadMet
     }
 }
 
+/// Applies a change this device made (it cannot decrypt its own messages).
+pub fn apply_own(rt: &mut GroupRuntime, payload: &Payload, profile: &str, device_key: &str) {
+    let meta = PayloadMeta {
+        g: rt.record.g.clone(),
+        seq: 0,
+        server_ts: payload.ts,
+        sender_profile_id: Some(profile.to_string()),
+        sender_device_key: Some(device_key.to_string()),
+        sig_ok: true,
+        epoch: None,
+        body: None,
+        sig: None,
+        pending: true,
+    };
+    apply_payload(rt, payload, &meta);
+}
+
+/// Puts this device's changes to `target` that the log has not reached yet
+/// back on top, in the order they are sent.
+pub fn reapply_own(rt: &mut GroupRuntime, target: &str, profile: &str, device_key: &str) {
+    let mut queued: Vec<_> = rt.outbox.values().collect();
+    queued.sort_by_key(|o| (o.created_at, &o.id));
+    let ahead: Vec<Payload> = rt
+        .record
+        .sent_changes
+        .values()
+        .chain(queued.into_iter().map(|o| &o.payload))
+        .filter(|p| p.t() != "msg" && p.target() == target)
+        .cloned()
+        .collect();
+    for payload in &ahead {
+        apply_own(rt, payload, profile, device_key);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! Receiver rules from the web's `__tests__/lib/e2ee/messages.test.ts`.
@@ -223,6 +258,7 @@ mod tests {
             self_update_requested: false,
             roster_check_needed: false,
             sent_seqs: vec![],
+            sent_changes: BTreeMap::new(),
             read_seq: 0,
             created_at: 0,
             joined_at: 0,

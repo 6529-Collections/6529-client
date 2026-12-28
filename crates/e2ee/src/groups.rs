@@ -49,6 +49,7 @@ pub fn new_group_record(
         self_update_requested: false,
         roster_check_needed: false,
         sent_seqs: vec![],
+        sent_changes: BTreeMap::new(),
         read_seq: 0,
         created_at,
         joined_at,

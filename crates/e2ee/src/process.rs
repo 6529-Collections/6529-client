@@ -8,10 +8,12 @@ use crate::directory::RevocationState;
 use crate::engine::{Engine, GroupRuntime};
 use crate::error::{E2eeError, Result};
 use crate::groups::{is_active, member_refs, touch_activity};
-use crate::messages::{PayloadMeta, apply_payload, placeholder_message, undecryptable_id};
+use crate::messages::{
+    PayloadMeta, apply_own, apply_payload, placeholder_message, reapply_own, undecryptable_id,
+};
 use crate::mls::{ProcessResult, ProposalSummary, StagedSummary};
 use crate::notices::{CommitChange, credential_wallets, derive_commit_notices};
-use crate::payload::decode_payload;
+use crate::payload::{Payload, decode_payload};
 use crate::records::{GroupStatus, NoticeType, StoredNotice};
 use crate::required::{DeviceStatus, MemberRef, is_strict_removal, may_be_idle};
 use crate::validate::{AddedLeafRef, CommitValidationInput, Validation, validate_commit};
@@ -328,6 +330,16 @@ impl Engine {
         }
     }
 
+    /// The log reached this device's own edit, delete or reaction: it applies
+    /// here, over earlier entries, as on every other device.
+    fn apply_own_at_seq(&mut self, rt: &mut GroupRuntime, payload: &Payload) -> Result<()> {
+        let own = self.own_key()?;
+        self.load_message(rt, payload.target())?;
+        apply_own(rt, payload, &self.opts.profile_id, &own);
+        reapply_own(rt, payload.target(), &self.opts.profile_id, &own);
+        Ok(())
+    }
+
     /// A message this device sent itself, recognized by its ciphertext.
     fn mark_outbox_sent(&mut self, rt: &mut GroupRuntime, item: &LogItem) -> Result<bool> {
         let Some(id) = rt
@@ -340,7 +352,9 @@ impl Engine {
         };
         let entry = rt.outbox.remove(&id);
         rt.outbox_done.insert(id.clone());
-        if entry.is_some_and(|e| e.payload.t() == "msg") && self.load_message(rt, &id)? {
+        if let Some(e) = entry.as_ref().filter(|e| e.payload.t() != "msg") {
+            self.apply_own_at_seq(rt, &e.payload)?;
+        } else if entry.is_some() && self.load_message(rt, &id)? {
             if let Some(m) = rt.messages.get_mut(&id) {
                 m.pending = false;
                 m.seq = item.seq;
@@ -354,6 +368,9 @@ impl Engine {
     fn process_message_item(&mut self, rt: &mut GroupRuntime, item: &LogItem) -> Result<()> {
         if let Some(i) = rt.record.sent_seqs.iter().position(|s| *s == item.seq) {
             rt.record.sent_seqs.remove(i);
+            if let Some(payload) = rt.record.sent_changes.remove(&item.seq) {
+                self.apply_own_at_seq(rt, &payload)?;
+            }
             return Ok(());
         }
         if self.mark_outbox_sent(rt, item)? || self.load_message(rt, &undecryptable_id(item.seq))? {
@@ -409,6 +426,8 @@ impl Engine {
             pending: false,
         };
         apply_payload(rt, &payload, &meta);
+        let own = self.own_key()?;
+        reapply_own(rt, payload.target(), &self.opts.profile_id, &own);
         rt.record.updated_at = rt.record.updated_at.max(item.created_at);
         Ok(())
     }

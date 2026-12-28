@@ -7,7 +7,7 @@ use crate::engine::{Engine, Extra, GroupRuntime};
 use crate::error::{E2eeError, Result};
 use crate::groups::is_active;
 use crate::maintenance::{CommitRun, Planner, STALL_RETRY_MS};
-use crate::messages::{PayloadMeta, apply_payload};
+use crate::messages::apply_own;
 use crate::payload::{Payload, PayloadBody, encode_payload, new_message_id};
 use crate::records::{
     MessageKind, NotifyHint, NotifyKind, SealedOutboxMessage, StoredMessage, StoredOutboxItem,
@@ -122,19 +122,7 @@ impl Engine {
                     imported: imp.clone(),
                 });
             } else {
-                let meta = PayloadMeta {
-                    g: rt.record.g.clone(),
-                    seq: 0,
-                    server_ts: payload.ts,
-                    sender_profile_id: Some(profile.clone()),
-                    sender_device_key: Some(own.clone()),
-                    sig_ok: true,
-                    epoch: None,
-                    body: None,
-                    sig: None,
-                    pending: true,
-                };
-                apply_payload(rt, &payload, &meta);
+                apply_own(rt, &payload, &profile, &own);
             }
             rt.outbox.insert(item.id.clone(), item.clone());
             e.checkpoint(
@@ -269,6 +257,9 @@ impl Engine {
     ) -> Result<()> {
         let item = rt.outbox.remove(id);
         rt.record.sent_seqs.push(seq);
+        if let Some(i) = item.as_ref().filter(|i| i.payload.t() != "msg") {
+            rt.record.sent_changes.insert(seq, i.payload.clone());
+        }
         if item.is_some_and(|i| i.payload.t() == "msg") && self.load_message(rt, id)? {
             if let Some(m) = rt.messages.get_mut(id) {
                 m.pending = false;
