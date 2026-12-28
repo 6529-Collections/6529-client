@@ -129,3 +129,66 @@ fn the_last_reaction_in_the_log_wins_on_the_device_that_sent_it() {
     assert!(on(&b) && on(&a2));
     assert!(on(&a1));
 }
+
+/// What a reader sees of a message.
+fn shown(d: &Device, g: &str, id: &str) -> impl PartialEq + std::fmt::Debug + use<> {
+    let m = message(&d.engine, g, id);
+    let attachments = m.attachments.len();
+    (
+        m.text,
+        m.mentions,
+        attachments,
+        m.edited_at,
+        m.deleted,
+        m.reactions,
+    )
+}
+
+#[test]
+fn a_refused_edit_does_not_hide_an_earlier_accepted_one() {
+    let keys = StateKeyFactory::new();
+    let (w, alice, mut a1, mut a2, mut b, g, id) = world(&keys);
+    a2.engine.edit(&g, &id, "accepted, from a2").unwrap();
+    // a1 reads a2's edit while sending its own, which is then refused.
+    w.ds.state.lock().unwrap().fail_once.insert(
+        "e2ee/groups/:g/messages".into(),
+        err(400, "E2EE_BAD_REQUEST"),
+    );
+    let _ = a1.engine.edit(&g, &id, "refused, from a1");
+    assert!(w.ds.state.lock().unwrap().fail_once.is_empty());
+    assert_eq!(message(&a1.engine, &g, &id).text, "accepted, from a2");
+    drop(a1);
+    let mut a1 = w.device(&alice, "a1", &keys);
+    for d in [&mut a1, &mut a2, &mut b] {
+        d.engine.sync().unwrap();
+        assert_eq!(message(&d.engine, &g, &id).text, "accepted, from a2");
+    }
+}
+
+#[test]
+fn a_delete_after_an_unread_edit_ends_the_same_everywhere() {
+    let (_w, _, mut a1, mut a2, mut b, g, id) = world(&StateKeyFactory::new());
+    a2.engine.edit(&g, &id, "first, from a2").unwrap();
+    // a1 has not read a2's edit yet.
+    a1.engine.remove(&g, &id).unwrap();
+    for d in [&mut a1, &mut a2, &mut b] {
+        d.engine.sync().unwrap();
+    }
+    let m = message(&a1.engine, &g, &id);
+    assert!(m.deleted && m.text.is_empty());
+    assert_eq!(shown(&a1, &g, &id), shown(&b, &g, &id));
+    assert_eq!(shown(&a2, &g, &id), shown(&b, &g, &id));
+}
+
+#[test]
+fn reactions_from_two_people_are_listed_in_log_order() {
+    let (_w, _, mut a1, mut a2, mut b, g, id) = world(&StateKeyFactory::new());
+    b.engine.react(&g, &id, "🔥", true).unwrap();
+    // a1 has not read bob's reaction yet.
+    a1.engine.react(&g, &id, "🔥", true).unwrap();
+    for d in [&mut a1, &mut a2, &mut b] {
+        d.engine.sync().unwrap();
+    }
+    assert_eq!(message(&a2.engine, &g, &id).reactions["🔥"].len(), 2);
+    assert_eq!(shown(&a1, &g, &id), shown(&a2, &g, &id));
+}
