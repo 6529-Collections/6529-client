@@ -10,4 +10,9 @@ The [frontend](https://github.com/6529-Collections/6529seize-frontend) supplies 
 
 The module directories include local `package.json` files to load ES modules in Node. The [fetch script](../scripts/fetch_interop.py) downloads the two excluded WebAssembly binaries for tests. It checks each digest before writing or reusing a file.
 
-The native crate declares MIT. Preserve [its license](LICENSE-mls-wasm) and the [frontend license](../LICENSE). To update a pin, import clean files, review license and notice changes, check digests and rerun [interoperability tests](../docs/mls.md).
+## Update a pin
+
+1. Select a reviewed frontend revision and record the source paths. Import the upstream files unchanged, including the device documentation.
+2. Check the [notices and attribution](../THIRD_PARTY.md). The native crate declares MIT. Preserve [its license](LICENSE-mls-wasm) and the [frontend license](../LICENSE).
+3. [Fetch both modules and verify their digests](../docs/testing.md#prepare-the-web-fixtures). Run the vendor check against the selected revisions.
+4. Review [lockfile differences](../docs/dependencies.md#lockfile-updates) and rerun [interoperability tests](../docs/mls.md#test-both-directions). Confirm that a device on the earlier build can still exchange messages with the new one.

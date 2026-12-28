@@ -13,6 +13,10 @@ The [Apache License](LICENSE) covers the 6529 frontend and backend material list
 
 The [cargo-vet import lock](supply-chain/imports.lock) records selected public audit entries. [Wasmtime](https://github.com/bytecodealliance/wasmtime/tree/main/supply-chain) supplies the Bytecode Alliance reviews. It also includes reviews from [Google](https://github.com/google/rust-crate-audits) and [Mozilla](https://github.com/mozilla/supply-chain). These projects offer Apache-2.0 terms. The lock includes published reviewer credits and crates.io publisher records.
 
+## Trace an imported file
+
+For message code, start with the [pin inventory](vendor/PROVENANCE.md). Match the repository path to its upstream revision and compare the bytes. For a generated fixture, follow the input recipe below. A fresh signature can differ even when the input is identical.
+
 ## Generated test files
 
 Kubo and arweave-js generated test data from the inputs in [Content fixtures](crates/content/tests/vectors/PROVENANCE.md). This tree includes their output only. The offline Arweave cases use disposable test keys and synthetic inputs. The optional network test reads a public transaction by ID.

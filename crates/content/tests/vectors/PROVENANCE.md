@@ -1,5 +1,7 @@
 # Content fixtures
 
+The [content walkthrough](../../../../docs/content.md#two-identifiers-for-one-archive) uses the smallest CAR below. When regenerating a fixture, keep the command options, original input size and expected identifier together.
+
 The tests recreate input bytes with `(31 * i + 7) mod 251` at byte index `i`. The Kubo, media and Arweave tests use the same pattern.
 
 ## Kubo 0.32.1
@@ -21,4 +23,4 @@ Run `node --experimental-strip-types tools/blob-interop/peer.mjs vectors <out>` 
 
 The Node driver for arweave-js 1.15.7 generated `arweave/arweave-js.json`. It computed roots at 14 sizes near 256 KiB and 32 KiB boundaries. A disposable RSA-4096 key signed format 2 transactions using maximum, 32-byte and zero-length salts. The library verified each transaction before the generator removed the 70,000 bytes of test data. One case includes a transfer.
 
-The three `large-*.json` files are synthetic format 2 headers. The Node driver for arweave-js 1.15.7 generated a separate disposable RSA-4096 key for this set. For each index i from 1 through 3, the driver used 46,000,000 + i pattern bytes, 48 anchor bytes each equal to i, reward 100,000,000,000 + i, one `Content-Type` tag with value `text/csv` and a 478-byte salt. It signed offline and verified each transaction before and after removing the payload. No transaction was submitted. A fresh key and random salts produce different signatures and IDs on each run.
+The three `large-*.json` files are synthetic format 2 headers. The Node driver for arweave-js 1.15.7 generated a separate disposable RSA-4096 key for this set. For each index i from 1 through 3, the driver used 46,000,000 + i pattern bytes and 48 anchor bytes each equal to i. The reward was 100,000,000,000 + i. Each header had one `Content-Type` tag with value `text/csv` and a 478-byte salt. It signed offline and verified each transaction before and after removing the payload. No transaction was submitted. A fresh key and random salts produce different signatures and IDs on each run.
