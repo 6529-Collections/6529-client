@@ -6,6 +6,7 @@ Start with the [project overview](../README.md) to see the workspace architectur
 
 | If you are… | Start here | Then check |
 | --- | --- | --- |
+| Evaluating Client for an application | [What Desktop, Mobile and Web run today](../README.md#current-integrations) | [Proposed integrations](../README.md#proposed-integrations) |
 | Integrating a desktop application | [Processes and state](architecture.md) | [Startup, requests and shutdown](serve.md) |
 | Implementing a Wave reader | [Sync, missing history and retries](waves.md) | [Delivery conformance tests](../crates/transport/tests/conformance.rs) |
 | Designing an account or device flow | [Signing and approvals](architecture.md#signing-and-approvals) | [Enrollment, trust and recovery](mls.md) |

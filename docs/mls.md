@@ -17,6 +17,12 @@ The message engine maintains two kinds of state per profile. Conversation histor
 
 A grant connects a wallet to a device. The delivery service associates the device with a profile. The first time a client encounters a profile, it records which wallets signed the profile's devices. A device signed by a different wallet subsequently requires explicit approval. The same applies to a contract wallet the client cannot verify. The [trust rules](../crates/e2ee/src/trust.rs) describe this first-contact assumption.
 
+## Commit ordering and recovery
+
+Two devices can propose membership changes for the same group epoch. The delivery service accepts the first commit for that epoch. The [submitting device](../crates/e2ee/src/commit.rs) checkpoints its pending commit before sending it. On acceptance it merges the commit locally. On an explicit refusal it discards the pending state.
+
+A network failure leaves the outcome unknown. The device retains the pending commit and [compares it with the group log](../crates/e2ee/src/process.rs). If the log contains its own commit, it merges that commit. If another commit won the epoch, the device discards its proposal and processes the winning entry. The [group tests](../crates/e2ee/tests/groups.rs) cover competing commits and retry.
+
 ## Save a consistent state
 
 Suppose the client receives a membership change and closes before the new group record reaches disk. If it saved the new keys but kept the old conversation record, the two would disagree on restart. The [local store](../crates/e2ee/src/store.rs) writes the device state, group records and associated messages in one transaction.

@@ -6,7 +6,7 @@ The central design problem is that **a conversation is mutable even when every e
 
 The client therefore separates **delivery**, **verification** and **merge rules**. Two replicas with the same valid events can compute the same state even if different relays delivered those events in different orders. The harder problem is getting both replicas to see the same events. A signature can authenticate an edit. It cannot reveal that a relay withheld a later one.
 
-**Integration status.** The command-line client can read and post to the 6529 staging service. [6529 Desktop](https://github.com/6529-Collections/6529-desktop) currently runs the [web application](https://github.com/6529-Collections/6529-desktop/blob/main/web/README.md) for conversations. Its native integration uses a [read-only local API](docs/serve.md) for process health, build identification and profile status.
+**Where it runs today.** Desktop launches 6529 Client but still uses the web application to read and post messages. The Rust command-line client can already do both against the staging service. The [integration overview](#integration-into-6529) distinguishes what each application uses today from the proposed work.
 
 ## Contents
 
@@ -15,6 +15,8 @@ The client therefore separates **delivery**, **verification** and **merge rules*
 3. [Encrypted messaging](#encrypted-messaging)
 4. [Content addressing](#content-addressing)
 5. [Integration into 6529](#integration-into-6529)
+   - [Current integrations](#current-integrations)
+   - [Proposed integrations](#proposed-integrations)
 6. [Build and try it](#build-and-try-it)
 7. [Trust assumptions](#trust-assumptions)
 8. [Testing and implementation status](#testing-and-implementation-status)
@@ -100,14 +102,27 @@ A caller that already knows the expected identifier can change gateways without 
 
 ## Integration into 6529
 
-| Project | Integration boundary |
-| --- | --- |
-| [Desktop](https://github.com/6529-Collections/6529-desktop) | Selects an [engine revision and version](https://github.com/6529-Collections/6529-desktop/blob/main/engine/ENGINE.pin). The native host owns the child process and its local connection. |
-| [Web](https://github.com/6529-Collections/6529seize-frontend) | Supplies the pinned MLS implementation, browser modules and fixtures used to check compatibility. |
-| [Mobile](https://github.com/6529-Collections/6529-mobile) | Runs the hosted website in Capacitor. The public [Mobile build guide](https://github.com/6529-Collections/6529-mobile/blob/main/README.md) describes the separate staging reader. |
-| [P2P](https://github.com/6529-Collections/6529-p2p) | Experiments with peer delivery. The Rust transport implements a separate relay protocol. The Desktop host API has no peer delivery operation. |
+### Current integrations
 
-An update here changes source. Check the revision bundled by an application before assuming that a change is available to its users.
+**[Desktop](https://github.com/6529-Collections/6529-desktop) runs Client as a separate process.** The native host starts `c6529 serve` and communicates with it over HTTP on the user's machine. The [three endpoints](docs/serve.md#requests-and-responses) report process health, build version, uptime and whether a local database file exists. The [bundled web application](https://github.com/6529-Collections/6529-desktop/blob/main/web/README.md) still handles conversations. Reading a Wave in Desktop therefore does not exercise the Rust sync engine.
+
+Desktop [pins a specific Client commit and version](https://github.com/6529-Collections/6529-desktop/blob/main/engine/ENGINE.pin). A change merged here reaches Desktop users when a Desktop release includes that revision.
+
+**[Mobile](https://github.com/6529-Collections/6529-mobile) runs the hosted website in Capacitor.** The production iOS and Android apps use the website's implementation of Waves. Only a [staging debug build](https://github.com/6529-Collections/6529-mobile/blob/main/README.md#environments) can load the optional native Wave reader. The store builds do not bundle 6529 Client.
+
+**[Web](https://github.com/6529-Collections/6529seize-frontend) shares code with Client.** The browser runs the web project's MLS implementation as WebAssembly. Client compiles the [same Rust source](vendor/PROVENANCE.md) for native platforms. The [interoperability tests](docs/mls.md#test-both-directions) exchange messages between the two builds. The browser still has its own synchronization and storage code.
+
+**[P2P](https://github.com/6529-Collections/6529-p2p) is a separate implementation of message delivery.** It experiments with direct connections between peers, forwarding and offline mailboxes. Client's existing [relay adapter](crates/transport/src/relay.rs) speaks CRP over WebSocket. Running that adapter does not connect a client to the P2P network.
+
+### Proposed integrations
+
+The goal is for Desktop, Mobile and Web to apply the same rules to the same conversation, regardless of how the messages arrived. The order of implementation is open.
+
+**Mobile.** Extend the staging reader into a native Client integration for iOS and Android. Use Client to store Wave history, fetch incremental updates and recover after the app resumes. Compare the locally reconstructed Wave with the web view of the same history. Verify that switching accounts selects the correct local store.
+
+**Web.** Extend the existing MLS code sharing to event verification and merge rules. Compile the portable Rust modules to WebAssembly and provide browser implementations of storage and networking. Replay the same events through the native and browser builds and compare the resulting posts, edits, deletions and reactions.
+
+**P2P.** Add a delivery adapter for the [peer and mailbox protocols](https://github.com/6529-Collections/6529-p2p/blob/main/docs/6529-integration.md). Agree on event identifiers, membership rules and durable storage across delivery paths. Deliver the same message directly, through a forwarding peer and from a mailbox. Verify that the conversation contains one copy, even after a restart.
 
 ## Build and try it
 
