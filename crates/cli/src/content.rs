@@ -86,7 +86,11 @@ fn fetcher(args: &Args) -> Result<Fetcher, String> {
     }
     if let Some(mb) = args.opts.get("max-mb") {
         let mb: u64 = mb.parse().map_err(|_| "--max-mb must be a number")?;
-        f.limits.max_bytes = mb * 1024 * 1024;
+        // The fetcher reads up to twice the limit, so that must fit too.
+        f.limits.max_bytes = mb
+            .checked_mul(1024 * 1024)
+            .filter(|b| b.checked_mul(2).is_some())
+            .ok_or("--max-mb is too large")?;
     }
     f.arweave_owner = args.opts.get("arweave-owner").cloned();
     Ok(f)
@@ -141,9 +145,37 @@ pub fn fetch(args: &Args) -> Result<(), String> {
         ContentUri::Arweave(id) => Some(ContentId::Arweave(*id)),
         ContentUri::Ipfs { .. } => None,
     };
+    // The cache does not record an object's signer, so a requested owner is
+    // checked against the gateway's header. `get` still refuses blocked items.
+    let check_owner = f.arweave_owner.is_some() && matches!(uri, ContentUri::Arweave(_));
     if let (Some(c), Some(id)) = (cache.as_mut(), &cache_id)
         && let Some(v) = c.get(id).map_err(|e| e.to_string())?
+        && !check_owner
     {
+        let total = t.elapsed().as_millis() as u64;
+        let json = args.opts.get("json").is_some_and(|v| v == "1");
+        if v.len() as u64 > f.limits.max_bytes {
+            let e = format!("the cached object has {} bytes, over --max-mb", v.len());
+            if json {
+                println!("{}", report(&uri, &Err(e.clone()), total));
+            }
+            return Err(e);
+        }
+        if json {
+            let hit = json!({
+                "uri": uri.to_string(),
+                "ok": true,
+                "source": "cache",
+                "method": "cache",
+                "verified_by": how(v.verified_by()),
+                "bytes": v.len(),
+                "fetch_ms": 0,
+                "verify_ms": total,
+                "total_ms": total,
+                "failed_sources": [],
+            });
+            println!("{hit}");
+        }
         println!(
             "{uri}\tverified\tcache\t{} bytes\t{} ms",
             v.len(),
