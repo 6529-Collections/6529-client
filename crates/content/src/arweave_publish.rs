@@ -158,7 +158,7 @@ impl ArweaveGateway {
             Ok(())
         } else {
             Err(ContentError::Unsupported(
-                "minting and mining are arlocal only",
+                "arlocal is this machine only: http on 127.0.0.1 or [::1]",
             ))
         }
     }
@@ -192,7 +192,7 @@ pub struct PublishedArweave {
 /// Builds a data transaction for `data`, has `signer` sign it, verifies the
 /// signed transaction here (id, RSA-PSS, `data_root`) and posts it to
 /// `gateway` with the data inline. `private` content is refused except on
-/// arlocal.
+/// arlocal, and arlocal is refused unless `gateway` is on loopback.
 pub fn publish_arweave(
     data: &[u8],
     tags: &[(&str, &str)],
@@ -205,6 +205,9 @@ pub fn publish_arweave(
         return Err(ContentError::Unsupported(
             "private content never goes to Arweave: it is permanent and public (R17 section 5)",
         ));
+    }
+    if network == ARLOCAL {
+        gateway.arlocal_only()?;
     }
     if data.len() > MAX_INLINE_BYTES {
         return Err(ContentError::TooLarge(data.len() as u64));
