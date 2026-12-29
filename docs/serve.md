@@ -79,7 +79,7 @@ Refusals from the HTTP parser, request gate and route handler have empty bodies.
 | `401` | Check whether the parent is using the credential from a previous process. Keep the value out of diagnostics. |
 | `404` | Check the versioned path after authentication. |
 | `405` | Use GET for a known route. |
-| A new request sees a closed connection | Open a fresh connection for each request. Check that the host does not hold 16 connections open: the server closes any above that limit without a response. |
+| A new request sees a closed connection | Open a fresh connection for each request. If the host already has 16 connections open, the server closes each new connection without a response. |
 | Child keeps running after input closes | Check that the lifeline variable was set at launch and that no writer still holds the pipe open. |
 
 The [HTTP parser](../crates/serve/src/http.rs) limits the entire request head to 8 KiB, with at most 32 fields and a request target of at most 256 bytes. The server defaults to 16 simultaneous connections. Reading the head and writing the response each have a five-second limit.
