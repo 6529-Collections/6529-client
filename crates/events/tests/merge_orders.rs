@@ -12,7 +12,7 @@
 
 use client_codec::event::Kind;
 use client_codec::{Address, B32};
-use client_events::merge::{DropState, MergeEvent, Reaction, merge_drop};
+use client_events::merge::{DropState, Ignored, MergeEvent, Reaction, merge_drop};
 use std::collections::{BTreeMap, BTreeSet};
 
 const DROP: &str = "4a1e0e2c-7a7d-4b38-9c0b-2f1d6d1c9a10";
@@ -219,5 +219,48 @@ fn a_long_conversation_with_repeated_events_gives_one_state() {
             // `ignored` lists every copy, so only the visible state is compared.
             assert_eq!(shown(&state), want, "case {case}: {received:#?}");
         }
+    }
+}
+
+#[test]
+fn the_earliest_post_names_the_author_even_against_the_hint() {
+    let event = |n: u8, kind, author, claimed_time| MergeEvent {
+        id: [n; 32],
+        kind,
+        author: person(author),
+        claimed_time,
+        anchor: 0,
+        refs: match kind {
+            Kind::Post => vec![],
+            _ => vec![DROP.into()],
+        },
+        reaction: None,
+    };
+    // Person 1 posted first. Person 2 posted later, with a lower id, and then
+    // edited and removed. None of that may change person 1's post.
+    let events = [
+        event(5, Kind::Post, 1, 10),
+        event(4, Kind::Edit, 1, 30),
+        event(1, Kind::Post, 2, 20),
+        event(3, Kind::Edit, 2, 40),
+        event(2, Kind::Tombstone, 2, 50),
+    ];
+    let want = DropState {
+        root: Some([5; 32]),
+        author: Some(person(1)),
+        version: Some([4; 32]),
+        ignored: vec![
+            ([1; 32], Ignored::ExtraRoot),
+            ([2; 32], Ignored::NotAuthor),
+            ([3; 32], Ignored::NotAuthor),
+        ],
+        ..DropState::default()
+    };
+    // No hint, the right author, the later author, and somebody else.
+    for hint in [None, Some(1), Some(2), Some(3)] {
+        every_order(&events, &mut |order| {
+            let state = merge_drop(DROP, hint.map(person), order);
+            assert_eq!(state, want, "hint {hint:?}: {order:#?}");
+        });
     }
 }
