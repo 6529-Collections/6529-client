@@ -581,6 +581,28 @@ fn a_newer_copy_matching_the_store_supersedes_a_failed_update() {
 }
 
 #[test]
+fn a_successful_deletion_retires_a_failed_copy() {
+    let h = LegacyHarness::new();
+    let device = Device::new();
+    let mut m = failing(vec![h.adapters[0].clone()], &device);
+    let d = h.api.0.lock().unwrap().create("before deletion");
+    let _ = poll_for(&mut m, Duration::from_millis(300));
+    m.sink.fail = 1;
+    for _ in 0..2 {
+        h.api.0.lock().unwrap().sockets[0]
+            .lock()
+            .unwrap()
+            .push_back(Inbound::Deleted {
+                wave_id: WAVE.into(),
+                drop_id: d.id.clone(),
+            });
+    }
+    let out = poll_for(&mut m, Duration::from_millis(1500));
+    assert_eq!(count(&out, |d| matches!(d, Delivery::Removed { .. })), 1);
+    assert_eq!(m.sink.inner.legacy_count(WAVE), 0);
+}
+
+#[test]
 fn failed_updates_and_deletions_are_tried_again() {
     let h = LegacyHarness::new();
     let device = Device::new();

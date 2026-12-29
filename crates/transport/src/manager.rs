@@ -539,6 +539,12 @@ impl<S: EventSink> DeliveryManager<S> {
     }
 
     fn remove(&mut self, wave: WaveRef, target: ItemRef, source: SourceId) -> Delivery {
+        // A repeated deletion replaces any pending attempt. A successful
+        // retry must only produce one removal.
+        self.unsaved.retain(|u| {
+            !matches!(u, Unsaved::Removal { wave: w, target: t, .. }
+                if w.eq_ignore_ascii_case(&wave) && t == &target)
+        });
         // A deleted drop must not be written by a later try.
         if let ItemRef::LegacyDrop(id) = &target {
             self.unsaved.retain(|u| {
