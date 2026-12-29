@@ -64,21 +64,17 @@ impl Engine {
                 return Ok(true);
             };
             let mut page_changed = self.process_page(rt, &page.items)?;
-            // A pruned tail has no next page and may never see another
-            // message. Settle our own accepted changes through the reported
-            // head, without advancing the cursor past unseen log entries.
-            let through = page.next_after_seq.unwrap_or(page.group.last_seq);
-            if through > rt.record.cursor && is_active(rt) {
-                match self.apply_skipped(rt, through.saturating_add(1)) {
+            if let Some(next) = page.next_after_seq
+                && next > rt.record.cursor
+            {
+                match self.apply_skipped(rt, next.saturating_add(1)) {
                     Ok(skipped) => page_changed |= skipped,
                     Err(e) => {
                         self.rollback(Some(rt))?;
                         return Err(e);
                     }
                 }
-                if page.next_after_seq.is_some() {
-                    rt.record.cursor = through;
-                }
+                rt.record.cursor = next;
             }
             changed |= page_changed;
             if page_changed {
