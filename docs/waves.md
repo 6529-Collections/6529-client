@@ -42,6 +42,8 @@ A [syncer](../crates/core/src/sync.rs) starts with the newest page. It uses `FIN
 
 `Report.gaps_repaired` counts repair attempts. The syncer increments it before checking whether the number of ranges decreased. If the number stays the same, the call returns successfully with a gap still present. For example, a reply containing only serial 103 can extend the lower range to 103 while leaving 105 separate. Read [`Store::coverage`](../crates/core/src/store.rs) to determine which intervals actually joined.
 
+[`LiveSync`](../crates/core/src/live.rs) treats a pushed drop without `prev_serial_no` as the next one only after a complete catch-up. If a catch-up or a fetch fails, or a drop frame cannot be read, the next such drop runs a catch-up before the known range grows.
+
 ## Delivery from several sources
 
 Client currently has two [transport adapters](../crates/transport/src/ports.rs). The [6529 adapter](../crates/transport/src/legacy.rs) reads service records through REST and WebSocket. The [relay adapter](../crates/transport/src/relay.rs) exchanges signed events using the client-relay protocol (CRP) over WebSocket. Neither implements the [peer and mailbox protocols proposed for 6529](https://github.com/6529-Collections/6529-p2p/blob/main/docs/6529-integration.md).

@@ -276,6 +276,7 @@ pub(crate) mod tests {
         pub calls: Mutex<usize>,
         pub created: Mutex<Vec<serde_json::Value>>,
         pub fail_next_create: Mutex<Option<ApiError>>,
+        pub fail_next_drops: Mutex<Option<ApiError>>,
         /// Behave like a server before R11-5 (no client_drop_id).
         pub no_client_drop_id: Mutex<bool>,
     }
@@ -326,6 +327,9 @@ pub(crate) mod tests {
     impl Api for FakeApi {
         fn wave_drops(&self, wave_id: &str, page: Page) -> Result<Vec<DropRecord>, ApiError> {
             *self.calls.lock().unwrap() += 1;
+            if let Some(e) = self.fail_next_drops.lock().unwrap().take() {
+                return Err(e);
+            }
             let all = self.of(wave_id);
             Ok(match page {
                 Page::Newest { limit } => all.into_iter().rev().take(limit as usize).collect(),
