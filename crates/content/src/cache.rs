@@ -15,7 +15,7 @@
 //!
 //! | Class | Kept | Evicted |
 //! | --- | --- | --- |
-//! | `OwnUpload` | until two pinner receipts, then demoted to `Followed` | never before the receipts |
+//! | `OwnUpload` | until two pinner receipts, then demoted to `Followed` (`Pinned` while a pin lasts) | never before the receipts |
 //! | `Followed` | the caller's window (NC11) and the byte cap | oldest access first beyond the cap |
 //! | `Viewed` | LRU | first |
 //! | `PrivateCiphertext` | as `Followed` | as `Followed`; ciphertext only |
@@ -71,8 +71,8 @@ impl CacheClass {
         match self {
             CacheClass::Thumbnail | CacheClass::Viewed => 0,
             CacheClass::Followed | CacheClass::PrivateCiphertext => 1,
-            CacheClass::OwnUpload => 2,
-            CacheClass::Pinned => 3,
+            CacheClass::Pinned => 2,
+            CacheClass::OwnUpload => 3,
         }
     }
 }
@@ -309,6 +309,14 @@ impl ContentCache {
         let key = cache_key(v.content_id());
         let now = (self.clock)();
         let class = match self.entry_by_key(&key)? {
+            // An upload that has its receipts does not wait for them again.
+            Some(old)
+                if old.class == CacheClass::Pinned
+                    && meta.class == CacheClass::OwnUpload
+                    && old.receipts >= 2 =>
+            {
+                old.class
+            }
             Some(old) if old.class.strength() > meta.class.strength() => old.class,
             _ => meta.class,
         };
@@ -461,29 +469,41 @@ impl ContentCache {
     }
 
     /// Records a pinner receipt for an own upload; the second demotes it to
-    /// `Followed`, after which it may be evicted.
+    /// `Followed`, after which it may be evicted, or to `Pinned` while a pin
+    /// on it lasts.
     pub fn record_receipt(&mut self, id: &ContentId) -> Result<(), ContentError> {
         self.db
             .execute(
                 "UPDATE content SET receipts = receipts + 1,
-                   class = CASE WHEN class = ?2 AND receipts + 1 >= 2 THEN ?3 ELSE class END
+                   class = CASE WHEN class != ?2 OR receipts + 1 < 2 THEN class
+                                WHEN pinned_until > ?5 THEN ?4 ELSE ?3 END
                  WHERE id = ?1",
                 params![
                     cache_key(id),
                     CacheClass::OwnUpload.code(),
-                    CacheClass::Followed.code()
+                    CacheClass::Followed.code(),
+                    CacheClass::Pinned.code(),
+                    (self.clock)()
                 ],
             )
             .map_err(db_err)?;
         Ok(())
     }
 
-    /// Keeps `id` (pinner mode) until `until_ms`.
+    /// Keeps `id` (pinner mode) until `until_ms`. An own upload still waiting
+    /// for its receipts stays one, so the pin running out does not release it.
     pub fn pin_until(&mut self, id: &ContentId, until_ms: i64) -> Result<(), ContentError> {
         self.db
             .execute(
-                "UPDATE content SET pinned_until = ?2, class = ?3 WHERE id = ?1",
-                params![cache_key(id), until_ms, CacheClass::Pinned.code()],
+                "UPDATE content SET pinned_until = ?2,
+                   class = CASE WHEN class = ?4 THEN class ELSE ?3 END
+                 WHERE id = ?1",
+                params![
+                    cache_key(id),
+                    until_ms,
+                    CacheClass::Pinned.code(),
+                    CacheClass::OwnUpload.code()
+                ],
             )
             .map_err(db_err)?;
         Ok(())
