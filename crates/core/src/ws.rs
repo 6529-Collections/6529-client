@@ -471,7 +471,16 @@ impl WsTransport {
             }
             let mut o = self.opts.clone();
             o.purpose = Purpose::Typing;
-            let mut t = match WsTransport::connect(o) {
+            let connected = WsTransport::connect(o).and_then(|mut t| {
+                if let Some(w) = self.subscribed.as_deref() {
+                    t.subscribe(Some(w)).map_err(WsError::Connect)?;
+                    if !t.is_connected() {
+                        return Err(WsError::Connect("typing subscription failed".into()));
+                    }
+                }
+                Ok(t)
+            });
+            let t = match connected {
                 Ok(t) => t,
                 Err(e) => {
                     let delay = self.opts.backoff.delay(self.typing_attempt, unit_random());
@@ -482,9 +491,6 @@ impl WsTransport {
             };
             self.typing_attempt = 0;
             self.typing_next_at = None;
-            if let Some(w) = self.subscribed.clone() {
-                t.subscribe(Some(&w)).map_err(WsError::Connect)?;
-            }
             self.typing = Some(Box::new(t));
         }
         Ok(self.typing.as_mut().map(|b| b.as_mut()).expect("set above"))
