@@ -618,10 +618,12 @@ impl<S: EventSink> DeliveryManager<S> {
                 };
                 return Some(self.keep(w, &err));
             }
-            self.unsaved.retain(
-                |u| !matches!(u, Unsaved::Item { item, .. } if item.key().as_ref() == Some(&key)),
-            );
         }
+        // The latest observation supersedes any failed write for this key,
+        // even when the stored copy already matches it.
+        self.unsaved.retain(
+            |u| !matches!(u, Unsaved::Item { item, .. } if item.key().as_ref() == Some(&key)),
+        );
         match known {
             Some(k) => {
                 let seen = self.seen.entry(k.clone()).or_default();

@@ -549,6 +549,38 @@ fn a_failed_write_is_tried_again() {
 }
 
 #[test]
+fn a_newer_copy_matching_the_store_supersedes_a_failed_update() {
+    let h = LegacyHarness::new();
+    let device = Device::new();
+    let mut m = failing(vec![h.adapters[0].clone()], &device);
+    let original = h.api.0.lock().unwrap().create("first");
+    let _ = poll_for(&mut m, Duration::from_millis(300));
+    assert_eq!(m.sink.inner.legacy_count(WAVE), 1);
+
+    m.sink.fail = 1;
+    let mut updated = original.clone();
+    updated.json = original.json.replace("first", "updated");
+    assert_ne!(updated.json, original.json);
+    for drop in [updated, original.clone()] {
+        h.api.0.lock().unwrap().sockets[0]
+            .lock()
+            .unwrap()
+            .push_back(Inbound::Drop {
+                wave_id: WAVE.into(),
+                drop: Box::new(drop),
+                prev_serial: None,
+            });
+    }
+    let out = poll_for(&mut m, Duration::from_millis(1600));
+    assert_eq!(count(&out, |d| matches!(d, Delivery::Unsaved { .. })), 1);
+    assert_eq!(count(&out, |d| matches!(d, Delivery::Duplicate { .. })), 1);
+    assert_eq!(
+        m.sink.inner.legacy[WAVE][&original.serial_no].json,
+        original.json
+    );
+}
+
+#[test]
 fn failed_updates_and_deletions_are_tried_again() {
     let h = LegacyHarness::new();
     let device = Device::new();
