@@ -66,6 +66,7 @@ CI also runs the core and transport packages under a Linux limit of 1,024 open f
 | [Live retrieval](../crates/content/tests/live_fetch.rs) | External services | Cargo ignores the live cases by default. Offline checks do not measure availability. |
 | [Local Kubo](../crates/content/tests/kubo_local.rs) | `KUBO_BIN` pointing to Kubo | Set `KUBO_REQUIRED=1` to require it. For offline checks, use the [recorded Kubo vectors](../crates/content/tests/kubo_vectors.rs) as evidence of format compatibility. |
 | [ArLocal](../crates/signer/tests/arweave.rs) | `ARLOCAL_URL` for a disposable emulator | Set `ARLOCAL_REQUIRED=1` to require the emulator test. |
+| [Random backup steps](../crates/e2ee/tests/backup_random.rs) | Time, but no network | The default run covers seeds 1 to 4 for both kinds of device. Devices that may be behind also run seeds 38 and 51 to check deletions and edits. Set `E2EE_RANDOM_RUNS=72` for a longer run or `E2EE_RANDOM_SEED=51` for one case. |
 | [Web peers](../crates/mls/tests/interop.rs) | Node and the pinned modules | Set `MLS_INTEROP_REQUIRED=1` to make a missing runtime a failure. |
 
 Record the platform, source revision, failed cases and optional services used. Avoid sharing environment dumps, profile contents or process startup records. For a performance claim, give the dataset size, build profile, cache state, hardware, number of runs and distribution of results. A unit test's elapsed time is a poor estimate of a user's sync latency.

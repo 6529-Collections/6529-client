@@ -494,19 +494,25 @@ impl E2eeStore {
     /// Moves this profile off a device whose grant no longer admits the
     /// current suite (D172), in one compare-and-swap: the device record, its
     /// MLS state, the outbox and the backup state go; `groups` (now
-    /// superseded) are written; the pending local echoes in
+    /// superseded) and `messages` are written; the pending local echoes in
     /// `delete_messages` go; every other group and message stays; the move
     /// itself is recorded for `Engine::upgrade`.
     pub fn supersede_device(
         &mut self,
         expected_version: u64,
         groups: &[StoredGroup],
+        messages: &[StoredMessage],
         delete_messages: &[(String, String)],
         record: &crate::records::SuiteMove,
     ) -> Result<()> {
         let mut sealed = Vec::with_capacity(groups.len());
         for g in groups {
             sealed.push((g.g.clone(), self.seal_json(T_GROUPS, &g.g, g)?));
+        }
+        let mut sealed_messages = Vec::with_capacity(messages.len());
+        for m in messages {
+            let v = self.seal_json(T_MESSAGES, &message_row_key(&m.g, &m.id), m)?;
+            sealed_messages.push((m, v));
         }
         let move_key = "aux:suite-move".to_string();
         let move_sealed = self.seal_json("aux", &move_key, record)?;
@@ -530,6 +536,22 @@ impl E2eeStore {
             tx.execute(
                 "INSERT OR REPLACE INTO groups (g, v) VALUES (?1, ?2)",
                 params![g, v],
+            )?;
+        }
+        for (m, v) in &sealed_messages {
+            let (pending, ord, kind, _) = history_key(m);
+            tx.execute(
+                "INSERT OR REPLACE INTO messages (g, id, pending, ord, kind, seq, v)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    m.g,
+                    m.id,
+                    pending,
+                    ord,
+                    kind,
+                    i64::try_from(m.seq).unwrap_or(i64::MAX),
+                    v
+                ],
             )?;
         }
         for (g, id) in delete_messages {
@@ -693,6 +715,8 @@ mod tests {
             self_update_requested: false,
             roster_check_needed: false,
             sent_seqs: vec![],
+            sent_changes: BTreeMap::new(),
+            settled: BTreeMap::new(),
             read_seq: 0,
             created_at: 0,
             joined_at: 0,
@@ -702,6 +726,14 @@ mod tests {
             successor: None,
             predecessor: None,
         }
+    }
+
+    #[test]
+    fn a_group_record_without_the_newer_fields_still_opens() {
+        let old = serde_json::to_value(group()).unwrap();
+        assert!(old.get("sentChanges").is_none());
+        assert!(old.get("settled").is_none());
+        assert_eq!(serde_json::from_value::<StoredGroup>(old).unwrap(), group());
     }
 
     fn message(id: &str, seq: u64, text: &str) -> StoredMessage {

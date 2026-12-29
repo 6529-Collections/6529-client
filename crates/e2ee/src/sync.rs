@@ -35,7 +35,10 @@ impl Engine {
             if item.seq <= rt.record.cursor {
                 continue;
             }
-            if let Err(e) = self.process_log_item(rt, item) {
+            let step = self
+                .apply_skipped(rt, item.seq)
+                .and_then(|_| self.process_log_item(rt, item));
+            if let Err(e) = step {
                 self.rollback(Some(rt))?;
                 return Err(e);
             }
@@ -60,13 +63,20 @@ impl Engine {
             let Some(page) = self.fetch_page(rt)? else {
                 return Ok(true);
             };
-            let page_changed = self.process_page(rt, &page.items)?;
-            changed |= page_changed;
+            let mut page_changed = self.process_page(rt, &page.items)?;
             if let Some(next) = page.next_after_seq
                 && next > rt.record.cursor
             {
+                match self.apply_skipped(rt, next.saturating_add(1)) {
+                    Ok(skipped) => page_changed |= skipped,
+                    Err(e) => {
+                        self.rollback(Some(rt))?;
+                        return Err(e);
+                    }
+                }
                 rt.record.cursor = next;
             }
+            changed |= page_changed;
             if page_changed {
                 self.checkpoint(&mut [&mut *rt], Extra::default())?;
             }

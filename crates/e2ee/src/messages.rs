@@ -4,7 +4,7 @@
 
 use crate::engine::GroupRuntime;
 use crate::payload::{Payload, PayloadBody};
-use crate::records::{MessageKind, SignedVersion, StoredMessage};
+use crate::records::{MessageKind, SignedVersion, StoredGroup, StoredMessage};
 use std::collections::BTreeMap;
 
 /// Where a payload came from.
@@ -185,6 +185,86 @@ pub fn apply_payload(rt: &mut GroupRuntime, payload: &Payload, meta: &PayloadMet
     }
 }
 
+/// Applies a change this device made (it cannot decrypt its own messages).
+pub fn apply_own(rt: &mut GroupRuntime, payload: &Payload, profile: &str, device_key: &str) {
+    let meta = PayloadMeta {
+        g: rt.record.g.clone(),
+        seq: 0,
+        server_ts: payload.ts,
+        sender_profile_id: Some(profile.to_string()),
+        sender_device_key: Some(device_key.to_string()),
+        sig_ok: true,
+        epoch: None,
+        body: None,
+        sig: None,
+        pending: true,
+    };
+    apply_payload(rt, payload, &meta);
+}
+
+/// Runs `change` on `target` as the log has it, then puts this device's own
+/// changes that the log has not reached back on top, in the order they are
+/// sent. The caller loads `target` first.
+pub fn at_log(
+    rt: &mut GroupRuntime,
+    target: &str,
+    profile: &str,
+    device_key: &str,
+    change: impl FnOnce(&mut GroupRuntime),
+) {
+    if let Some(m) = rt.record.settled.remove(target) {
+        rt.put_message(m);
+    }
+    change(rt);
+    let mut queued: Vec<_> = rt.outbox.values().collect();
+    queued.sort_by_key(|o| (o.created_at, &o.id));
+    let ahead: Vec<Payload> = rt
+        .record
+        .sent_changes
+        .values()
+        .chain(queued.into_iter().map(|o| &o.payload))
+        .filter(|p| p.t() != "msg" && p.target() == target)
+        .cloned()
+        .collect();
+    if ahead.is_empty() {
+        return;
+    }
+    if let Some(m) = rt.messages.get(target).cloned() {
+        rt.record.settled.insert(target.to_string(), m);
+    }
+    for payload in &ahead {
+        apply_own(rt, payload, profile, device_key);
+    }
+}
+
+/// The messages this device's own changes are ahead of, with only the changes
+/// the service accepted: queued ones may still be refused.
+pub fn accepted(
+    record: &StoredGroup,
+    profile: &str,
+    device_key: &str,
+) -> BTreeMap<String, StoredMessage> {
+    if record.settled.is_empty() {
+        return BTreeMap::new();
+    }
+    let mut rt = GroupRuntime::new(record.clone());
+    rt.messages = std::mem::take(&mut rt.record.settled);
+    for payload in record.sent_changes.values() {
+        apply_own(&mut rt, payload, profile, device_key);
+    }
+    rt.messages
+}
+
+/// The log is not read any further: accepted changes stay, queued ones are
+/// undone, and no earlier copy of a message is kept.
+pub fn settle_all(rt: &mut GroupRuntime, profile: &str, device_key: &str) {
+    for m in accepted(&rt.record, profile, device_key).into_values() {
+        rt.put_message(m);
+    }
+    rt.record.sent_changes.clear();
+    rt.record.settled.clear();
+}
+
 #[cfg(test)]
 mod tests {
     //! Receiver rules from the web's `__tests__/lib/e2ee/messages.test.ts`.
@@ -223,6 +303,8 @@ mod tests {
             self_update_requested: false,
             roster_check_needed: false,
             sent_seqs: vec![],
+            sent_changes: BTreeMap::new(),
+            settled: BTreeMap::new(),
             read_seq: 0,
             created_at: 0,
             joined_at: 0,

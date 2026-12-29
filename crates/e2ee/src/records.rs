@@ -250,6 +250,19 @@ pub struct StoredGroup {
     pub roster_check_needed: bool,
     /// Seqs of this device's own messages (it cannot decrypt its own).
     pub sent_seqs: Vec<u64>,
+    /// This device's own sent edits, deletes and reactions by seq, until the
+    /// log reaches them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sent_changes: BTreeMap<u64, Payload>,
+    /// Messages as the log has them, while this device's own changes to them
+    /// are ahead of it. A refused change goes back to this.
+    ///
+    /// A record written before this field existed has no snapshot for a
+    /// change that was already queued then: if its first send after the
+    /// upgrade is refused, the old optimism stays shown until the log next
+    /// brings an entry for that message (a migration limit, not repaired).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub settled: BTreeMap<String, StoredMessage>,
     pub read_seq: u64,
     pub created_at: i64,
     pub joined_at: i64,
