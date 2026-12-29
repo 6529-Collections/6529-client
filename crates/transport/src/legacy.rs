@@ -335,16 +335,19 @@ fn emit_all(
     shared: &mut Shared,
     source: &SourceId,
     received: Instant,
+    pick: impl Fn(&Filter) -> bool,
     make: impl Fn(SubId) -> Signal,
 ) {
     shared.subs.retain(|s| {
-        s.to.send(Tagged {
-            source: source.clone(),
-            sub: s.id,
-            signal: make(s.id),
-            received,
-        })
-        .is_ok()
+        !pick(&s.filter)
+            || s.to
+                .send(Tagged {
+                    source: source.clone(),
+                    sub: s.id,
+                    signal: make(s.id),
+                    received,
+                })
+                .is_ok()
     });
 }
 
@@ -426,8 +429,21 @@ fn handle(
             let fetched = rest.drop_by_id(&drop_id);
             let mut s = lock(shared);
             s.stats.refs_fetched += 1;
-            if let Ok(d) = fetched {
-                deliver_drop(&mut s, source, received, d, None, LegacyFrameKind::Ref);
+            match fetched {
+                Ok(d) => deliver_drop(&mut s, source, received, d, None, LegacyFrameKind::Ref),
+                Err(_) => {
+                    s.stats.resyncs += 1;
+                    emit_all(
+                        &mut s,
+                        source,
+                        received,
+                        |f| f.has_wave(&wave_id),
+                        |sub| Signal::Resync {
+                            sub,
+                            reason: ResyncReason::FetchFailed,
+                        },
+                    );
+                }
             }
         }
         Inbound::Deleted { wave_id, drop_id } => {
@@ -495,9 +511,15 @@ fn handle(
                 },
             );
         }
-        Inbound::WavesChanged => emit_all(&mut s, source, received, |_| Signal::Wake {
-            reason: WakeReason::WavesChanged,
-        }),
+        Inbound::WavesChanged => emit_all(
+            &mut s,
+            source,
+            received,
+            |_| true,
+            |_| Signal::Wake {
+                reason: WakeReason::WavesChanged,
+            },
+        ),
         Inbound::E2ee(hint) => emit(
             &mut s,
             source,
@@ -514,10 +536,13 @@ fn handle(
                 ResyncReason::ServerDroppedFrames
             };
             s.stats.resyncs += 1;
-            emit_all(&mut s, source, received, |sub| Signal::Resync {
-                sub,
-                reason,
-            });
+            emit_all(
+                &mut s,
+                source,
+                received,
+                |_| true,
+                |sub| Signal::Resync { sub, reason },
+            );
         }
         Inbound::Other(_) => {}
     }

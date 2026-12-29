@@ -208,6 +208,8 @@ pub enum ResyncReason {
     ServerDroppedFrames,
     /// The cursor is older than the transport's replay window (CRP `RESYNC`).
     CursorTooOld,
+    /// An announced item could not be fetched.
+    FetchFailed,
 }
 
 /// Ephemeral signals: never stored or synced.
