@@ -173,6 +173,80 @@ fn pins_hold_until_they_expire_and_thumbnails_have_their_own_cap() {
     assert!(c.entry(object(10, 50).content_id()).unwrap().is_none());
 }
 
+/// Fills the cache with newer `Followed` objects, past the cap.
+fn crowd(c: &mut ContentCache, t: &AtomicI64) {
+    for n in 20..24 {
+        t.fetch_add(10, Ordering::SeqCst);
+        c.put(&object(n, 100), &meta(CacheClass::Followed)).unwrap();
+    }
+}
+
+#[test]
+fn an_upload_without_receipts_outlives_its_pin() {
+    let dir = Dir::new("pin-upload");
+    let (mut c, t) = open(&dir, SMALL);
+    let own = object(1, 100);
+    c.put(&own, &meta(CacheClass::OwnUpload)).unwrap();
+    c.pin_until(own.content_id(), 2_000).unwrap();
+    t.store(5_000, Ordering::SeqCst);
+    crowd(&mut c, &t);
+    assert!(c.entry(own.content_id()).unwrap().is_some());
+
+    // Its receipts still release it.
+    c.record_receipt(own.content_id()).unwrap();
+    c.record_receipt(own.content_id()).unwrap();
+    crowd(&mut c, &t);
+    t.fetch_add(10, Ordering::SeqCst);
+    c.put(&object(30, 100), &meta(CacheClass::Followed))
+        .unwrap();
+    assert!(c.entry(own.content_id()).unwrap().is_none());
+}
+
+#[test]
+fn an_upload_put_again_as_pinned_still_waits_for_receipts() {
+    for upload_first in [true, false] {
+        let dir = Dir::new(&format!("pin-put-{upload_first}"));
+        let (mut c, t) = open(&dir, SMALL);
+        let own = object(1, 100);
+        let mut classes = [CacheClass::OwnUpload, CacheClass::Pinned];
+        if !upload_first {
+            classes.reverse();
+        }
+        for class in classes {
+            c.put(&own, &meta(class)).unwrap();
+        }
+        crowd(&mut c, &t);
+        assert!(
+            c.entry(own.content_id()).unwrap().is_some(),
+            "upload first: {upload_first}"
+        );
+    }
+}
+
+#[test]
+fn a_pinned_upload_with_receipts_is_kept_until_the_pin_expires() {
+    let dir = Dir::new("pin-receipts");
+    let caps = CacheCaps {
+        followed_window_ms: Some(1_000),
+        ..SMALL
+    };
+    let (mut c, t) = open(&dir, caps);
+    let own = object(1, 100);
+    c.put(&own, &meta(CacheClass::OwnUpload)).unwrap();
+    c.pin_until(own.content_id(), 5_000).unwrap();
+    c.record_receipt(own.content_id()).unwrap();
+    c.record_receipt(own.content_id()).unwrap();
+    // Older than the window, and the cache is full: the pin holds.
+    t.store(3_000, Ordering::SeqCst);
+    crowd(&mut c, &t);
+    assert!(c.entry(own.content_id()).unwrap().is_some(), "pinned");
+    // Put again, it does not wait for receipts it already has.
+    c.put(&own, &meta(CacheClass::OwnUpload)).unwrap();
+    t.store(6_000, Ordering::SeqCst);
+    crowd(&mut c, &t);
+    assert!(c.entry(own.content_id()).unwrap().is_none(), "expired");
+}
+
 #[test]
 fn the_followed_window_evicts_by_age() {
     let dir = Dir::new("window");
