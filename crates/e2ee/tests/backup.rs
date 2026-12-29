@@ -10,7 +10,7 @@ use client_e2ee::backup::chain::{LinkMode, link_chunk};
 use client_e2ee::backup::crypto::{derive_chunk_key, open_envelope};
 use client_e2ee::backup::recovery::parse_recovery_code;
 use client_e2ee::backup::{BackupError, BackupManager, BackupPhase};
-use client_e2ee::records::{ConversationKind, GroupStatus, MessageKind};
+use client_e2ee::records::{ConversationKind, GroupStatus, MessageKind, StoredMessage};
 use client_e2ee::{Engine, EngineStatus};
 use client_mls::codec::unb64;
 use serde_json::Value;
@@ -312,6 +312,17 @@ impl Shared {
         self.assert_restores(&["from a2", "one, edited", "only a1", "two"]);
     }
 
+    /// Every message a restore on a new device gives, by id.
+    fn restored(&self, name: &str) -> Vec<StoredMessage> {
+        let mut d = ready(&self.s.w, &self.s.keys, &self.s.alice, name);
+        BackupManager::new(Box::new(self.s.server.client("alice")))
+            .restore(&mut d.engine, &self.code)
+            .unwrap();
+        let mut all = d.engine.messages(&self.s.g);
+        all.sort_by(|a, b| a.id.cmp(&b.id));
+        all
+    }
+
     fn assert_restores(&self, want: &[&str]) {
         let mut a3 = ready(&self.s.w, &self.s.keys, &self.s.alice, "a3");
         BackupManager::new(Box::new(self.s.server.client("alice")))
@@ -428,4 +439,46 @@ fn a_new_chain_keeps_the_last_edit_whatever_the_clocks_say() {
     x.m2.backup_now(&mut x.a2.engine).unwrap();
     assert_eq!(x.s.server.chunk_count("alice"), 1, "compacted");
     x.assert_restores(&["from a2", "one by a2", "only a1", "two"]);
+}
+
+#[test]
+fn a_new_chain_of_several_chunks_continues_after_a_restart() {
+    let mut x = shared();
+    // Long messages, so that the history needs more than one chunk.
+    for i in 0..100 {
+        let text = format!("{i:03} {}", "x".repeat(9_990));
+        x.s.a1.engine.send(&x.s.g, &text, &[], None).unwrap();
+    }
+    x.m1.backup_now(&mut x.s.a1.engine).unwrap();
+    x.a2.engine.sync().unwrap();
+    x.m2.backup_now(&mut x.a2.engine).unwrap();
+    let mut want = x.restored("a3");
+    x.a2.engine.send(&x.s.g, "last", &[], None).unwrap();
+    want.extend(
+        x.a2.engine
+            .messages(&x.s.g)
+            .into_iter()
+            .filter(|m| m.text == "last"),
+    );
+    want.sort_by(|a, b| a.id.cmp(&b.id));
+
+    // "last" goes into the old chain and one chunk into the new one, then
+    // the connection drops.
+    let old = x.s.server.chunk_count("alice") + 1;
+    x.s.server.report_chunk_count("alice", 1000);
+    x.s.server.state.lock().unwrap().fail_append_after = Some(2);
+    assert!(x.m2.backup_now(&mut x.a2.engine).is_err());
+    assert_eq!(x.s.server.state.lock().unwrap().fail_append_after, None);
+    assert_eq!(x.s.server.chunk_count("alice"), old + 1);
+    assert_eq!(x.restored("a4"), want, "nothing is missing meanwhile");
+
+    // After a restart the device uploads only the rest.
+    let before = x.s.server.state.lock().unwrap().appends as usize;
+    let mut a2 = x.s.w.device(&x.s.alice, "a2", &x.s.keys);
+    let mut m2 = BackupManager::new(Box::new(x.s.server.client("alice")));
+    m2.backup_now(&mut a2.engine).unwrap();
+    let rest = x.s.server.state.lock().unwrap().appends as usize - before;
+    assert!(rest >= 1, "the new chain needs more than one chunk");
+    assert_eq!(x.s.server.chunk_count("alice"), 1 + rest, "compacted");
+    assert_eq!(x.restored("a5"), want);
 }
