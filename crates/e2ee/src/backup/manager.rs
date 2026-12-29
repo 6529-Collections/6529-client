@@ -152,6 +152,7 @@ impl LocalState {
             self.chain.seq = seq;
             return;
         };
+        self.broken.remove(&seq);
         let started = self.chain.index >= 0 && tip.epoch > self.chain.epoch;
         if started && self.chain.restart {
             self.compact_through_seq = Some(self.compact_through_seq.unwrap_or(0).max(seq - 1));
@@ -703,9 +704,33 @@ impl BackupManager {
         if self.local.as_ref().is_some_and(|l| l.chain.seq > seen) {
             return Ok(true);
         }
-        // A conflict without any visible new chunk may be a delayed list.
-        // Keep the last verified position and retry after the list catches up.
-        Err(BackupError::Failed)
+        // An empty list can lag a competing write. Check the exact missing
+        // position twice, on separate attempts, before repairing a lost tail.
+        // Never jump over unread history based only on the advertised end.
+        let mut local = self.local.clone().ok_or(BackupError::Replaced)?;
+        let seq = seen + 1;
+        let r = self.api.get_backup(&local.backup_id);
+        let backup = self.with_backup(engine, r)?;
+        if backup.next_seq <= seq {
+            return Err(BackupError::Failed);
+        }
+        match self.api.get_chunk(&local.backup_id, seq) {
+            Err(e) if e.status == 404 => {
+                let first = local.broken.insert(seq);
+                if !first {
+                    local.chain.seq = seq;
+                }
+                self.local = Some(local);
+                if first {
+                    self.save(engine)?;
+                    return Err(BackupError::Failed);
+                }
+                // The caller saves this position with the restart flag.
+                Ok(false)
+            }
+            Err(e) => Err(BackupError::from_api(&e)),
+            Ok(_) => Err(BackupError::Failed),
+        }
     }
 
     fn try_append(

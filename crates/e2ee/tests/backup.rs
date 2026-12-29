@@ -391,6 +391,21 @@ fn a_new_chain_keeps_a_chunk_that_arrives_during_the_upload() {
 }
 
 #[test]
+fn a_permanently_missing_position_can_be_repaired_after_a_restart() {
+    let mut x = shared();
+    x.m2.backup_now(&mut x.a2.engine).unwrap();
+    x.s.server.consume_position("alice");
+    x.a2.engine.send(&x.s.g, "more", &[], None).unwrap();
+    assert_eq!(x.m2.backup_now(&mut x.a2.engine), Err(BackupError::Failed));
+    assert!(x.s.server.chunk_count("alice") > 1);
+    x.m2 = BackupManager::new(Box::new(x.s.server.client("alice")));
+    x.m2.refresh(&mut x.a2.engine).unwrap();
+    x.m2.backup_now(&mut x.a2.engine).unwrap();
+    assert_eq!(x.s.server.chunk_count("alice"), 1);
+    x.assert_restores(&["from a2", "more", "one, edited", "only a1", "two"]);
+}
+
+#[test]
 fn a_conflict_waits_for_the_competing_append_to_be_listed() {
     let mut x = shared();
     x.s.server.hold_newest("alice");

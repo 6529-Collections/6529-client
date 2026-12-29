@@ -85,6 +85,16 @@ impl BackupServer {
         }
     }
 
+    /// Lose a tail chunk after assigning its sequence to another writer.
+    pub fn consume_position(&self, profile: &str) {
+        let mut s = self.state.lock().unwrap();
+        for g in s.generations.values_mut() {
+            if g.profile == profile && g.backup.active {
+                g.backup.next_seq += 1;
+            }
+        }
+    }
+
     /// Makes the newest chunk arrive only while another device appends.
     pub fn hold_newest(&self, profile: &str) {
         let mut s = self.state.lock().unwrap();
