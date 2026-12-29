@@ -34,7 +34,7 @@ use crate::engine::Engine;
 use crate::types::EngineStatus;
 use client_mls::codec::{b64, unb64};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use zeroize::Zeroizing;
 
 const COMPACT_AT_CHUNKS: u64 = 1000;
@@ -97,6 +97,10 @@ struct LocalState {
     /// it, to tell this device's changes from copies others have updated.
     #[serde(default, skip_serializing_if = "Prints::is_empty")]
     known: Prints,
+    /// Sequences that failed to link when the writer followed the chain.
+    /// Only an explicit repair may pass them after a second failed read.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    broken: BTreeSet<u64>,
 }
 
 impl LocalState {
@@ -144,6 +148,7 @@ impl LocalState {
     /// Moves past one chunk found on the server.
     fn follow(&mut self, seq: u64, linked: Option<ChainTip>) {
         let Some(tip) = linked else {
+            self.broken.insert(seq);
             self.chain.seq = seq;
             return;
         };
@@ -369,6 +374,7 @@ impl BackupManager {
             group_prints: BTreeMap::new(),
             message_prints: BTreeMap::new(),
             known: Prints::default(),
+            broken: BTreeSet::new(),
         });
         self.save(engine)?;
         self.snapshot.phase = BackupPhase::On;
@@ -433,6 +439,7 @@ impl BackupManager {
             backup = Some(self.with_backup(engine, r)?);
             local.compact_through_seq = None;
             local.known = Prints::default();
+            local.broken.retain(|seq| *seq > through);
             self.server = None;
         }
         local.last_backup_at = Some(engine.now());
@@ -530,8 +537,8 @@ impl BackupManager {
 
     /// Reads the server's chunks this device has not read yet. A new chain
     /// replaces them, and they may carry history from other devices that
-    /// this one never had. Never compact past a failed download. The next
-    /// pass lists the chunks again in case another device compacted first.
+    /// this one never had. A regular rewrite stops on a failed read. A
+    /// repair salvages every readable record and skips only confirmed breaks.
     fn read_server(&mut self, engine: &mut Engine) -> Result<(), BackupError> {
         let local = self.local.clone().ok_or(BackupError::Replaced)?;
         let mut copy = self
@@ -563,14 +570,18 @@ impl BackupManager {
                 if item.seq <= copy.read_to {
                     return Err(BackupError::Corrupt);
                 }
-                let data = self
-                    .chunk(engine, &local.backup_id, item.seq)?
-                    .ok_or(BackupError::Corrupt)?;
-                let (tip, json) =
-                    link_chunk(&key, &local.backup_id, copy.tip, &data, LinkMode::Adopt)?
-                        .ok_or(BackupError::Corrupt)?;
-                copy.add(item.seq, decode_segment(&json)?);
-                copy.tip = Some(tip);
+                let linked = match self.chunk(engine, &local.backup_id, item.seq)? {
+                    Some(data) => {
+                        link_chunk(&key, &local.backup_id, copy.tip, &data, LinkMode::Adopt)?
+                    }
+                    None => None,
+                };
+                if let Some((tip, json)) = linked {
+                    copy.add(item.seq, decode_segment(&json)?);
+                    copy.tip = Some(tip);
+                } else if !local.replacing() || !local.broken.contains(&item.seq) {
+                    return Err(BackupError::Corrupt);
+                }
                 copy.read_to = item.seq;
             }
             if page.next_after_seq.is_none() {
@@ -790,6 +801,7 @@ impl BackupManager {
             group_prints: prints.groups,
             message_prints: prints.messages,
             known: Prints::default(),
+            broken: BTreeSet::new(),
         });
         self.save(engine)?;
         self.snapshot.phase = BackupPhase::On;

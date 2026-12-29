@@ -486,11 +486,17 @@ fn setting(name: &str) -> Option<u64> {
 fn run_seeds(sync_first: bool) {
     let one = setting("E2EE_RANDOM_SEED");
     let runs = setting("E2EE_RANDOM_RUNS");
-    let from = one.or(setting("E2EE_RANDOM_FROM")).unwrap_or(1);
+    let start = setting("E2EE_RANDOM_FROM");
+    let from = one.or(start).unwrap_or(1);
     let count = one.map_or(runs.unwrap_or(4), |_| 1);
     let mut tally = Tally::new();
     let mut failed = vec![];
-    for seed in from..from.saturating_add(count) {
+    let mut seeds: Vec<_> = (from..from.saturating_add(count)).collect();
+    if !sync_first && one.is_none() && runs.is_none() && start.is_none() {
+        seeds.extend([38, 51]);
+    }
+    let count = seeds.len();
+    for seed in seeds {
         let mut log = vec![];
         let r = catch_unwind(AssertUnwindSafe(|| {
             run(seed, sync_first, &mut log, &mut tally);

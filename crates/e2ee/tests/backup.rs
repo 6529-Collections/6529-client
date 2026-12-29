@@ -391,6 +391,30 @@ fn a_new_chain_keeps_a_chunk_that_arrives_during_the_upload() {
 }
 
 #[test]
+fn a_writer_can_repair_a_broken_tail_and_keep_backing_up() {
+    let mut x = shared();
+    x.m2.backup_now(&mut x.a2.engine).unwrap();
+    x.s.a1.engine.sync().unwrap();
+    // The first device sees a new chunk from the other writer but cannot
+    // read it, even on a second download. It has all four messages locally.
+    let tail = x.s.server.chunk_count("alice") as u64;
+    x.s.server.state.lock().unwrap().swap = Some((tail, 9999));
+    x.s.a1.engine.send(&x.s.g, "repair", &[], None).unwrap();
+    x.m1.backup_now(&mut x.s.a1.engine).unwrap();
+    assert_eq!(x.s.server.chunk_count("alice"), 1);
+    x.s.a1.engine.send(&x.s.g, "later", &[], None).unwrap();
+    x.m1.backup_now(&mut x.s.a1.engine).unwrap();
+    x.assert_restores(&[
+        "from a2",
+        "later",
+        "one, edited",
+        "only a1",
+        "repair",
+        "two",
+    ]);
+}
+
+#[test]
 fn compaction_waits_for_a_listed_chunk_that_cannot_be_downloaded() {
     let mut x = shared();
     x.m2.backup_now(&mut x.a2.engine).unwrap();

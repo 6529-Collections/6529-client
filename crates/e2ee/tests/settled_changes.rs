@@ -190,10 +190,10 @@ fn a_pruned_own_edit_does_not_hide_the_next_own_edit() {
     agree(&mut s, &id);
 }
 
-/// Reachability probe with real time: everyone is away for 91 days and the
-/// first device back is `first`. Prints who is still a member; no claim.
+/// The first device back removes the inactive devices. Even if the
+/// sender was removed, its accepted deletion must survive log pruning.
 #[test]
-fn probe_who_remains_after_91_days() {
+fn a_pruned_deletion_survives_91_days_away() {
     for first in ["a1", "a2", "bob"] {
         let mut s = scene();
         s.a1.engine.remove(&s.g, &s.id).unwrap();
@@ -215,12 +215,24 @@ fn probe_who_remains_after_91_days() {
             s.w.clock.advance(120_000);
         }
         sync_all(&s.w, &mut [&mut s.a1, &mut s.a2, &mut s.b]);
-        let st = |d: &Device| d.engine.conversation(&s.g).unwrap().status;
-        let line = format!("a1 {:?}, a2 {:?}, bob {:?}", st(&s.a1), st(&s.a2), st(&s.b));
+        for (name, d) in [("a1", &s.a1), ("a2", &s.a2), ("bob", &s.b)] {
+            let expected = if name == first {
+                GroupStatus::Active
+            } else {
+                GroupStatus::Removed
+            };
+            assert_eq!(
+                d.engine.conversation(&s.g).unwrap().status,
+                expected,
+                "{name}"
+            );
+        }
         let path = s.a1.path.clone();
         drop(s.a1);
-        let kept = records(&path, &s.keys, "alice").contains(SECRET);
-        println!("first back {first}: {line}; a1 keeps the deleted text: {kept}");
+        assert!(
+            !records(&path, &s.keys, "alice").contains(SECRET),
+            "{first}"
+        );
     }
 }
 
