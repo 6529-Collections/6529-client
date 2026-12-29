@@ -26,4 +26,4 @@ k256 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "st
 ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std", "zeroize"] }
 getrandom = "=0.4.3"
 # Makes the store refuse writes in a test (the same pin as the core).
-rusqlite = { version = "=0.41.1", features = ["bundled"] }
+rusqlite = { version = "=0.44.0", features = ["bundled"] }
