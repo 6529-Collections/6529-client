@@ -220,6 +220,9 @@ pub struct WsTransport {
     queue: VecDeque<Inbound>,
     pub stats: WsStats,
     typing: Option<Box<WsTransport>>,
+    /// Failed attempts to open the typing socket, and when to try again.
+    typing_attempt: u32,
+    typing_next_at: Option<Instant>,
     failed: Option<WsError>,
     /// Who the open connection is authenticated as.
     identity: Option<String>,
@@ -259,6 +262,8 @@ impl WsTransport {
             queue: VecDeque::new(),
             stats: WsStats::default(),
             typing: None,
+            typing_attempt: 0,
+            typing_next_at: None,
             failed: None,
             identity: None,
             reauth_deadline: None,
@@ -373,6 +378,7 @@ impl WsTransport {
         if let Some(t) = self.typing.as_mut() {
             t.reauthenticate(token.clone());
         }
+        self.typing_next_at = None;
         let open = self.socket.is_some() && self.failed.is_none();
         if open && self.opts.token.as_deref() == Some(token.as_str()) {
             return Reauth::Unchanged;
@@ -449,12 +455,29 @@ impl WsTransport {
         self.socket.is_some()
     }
 
-    /// The typing socket, opened on first use.
+    /// The typing socket, opened on first use and again after it was lost.
+    /// After a failed attempt, the next one waits for the backoff delay.
     pub fn typing(&mut self) -> Result<&mut WsTransport, WsError> {
+        if self.typing.as_ref().is_some_and(|t| !t.is_connected()) {
+            self.typing = None;
+        }
         if self.typing.is_none() {
+            if self.typing_next_at.is_some_and(|at| Instant::now() < at) {
+                return Err(WsError::Connect("typing socket is reconnecting".into()));
+            }
             let mut o = self.opts.clone();
             o.purpose = Purpose::Typing;
-            let mut t = WsTransport::connect(o)?;
+            let mut t = match WsTransport::connect(o) {
+                Ok(t) => t,
+                Err(e) => {
+                    let delay = self.opts.backoff.delay(self.typing_attempt, unit_random());
+                    self.typing_attempt = self.typing_attempt.saturating_add(1);
+                    self.typing_next_at = Some(Instant::now() + delay);
+                    return Err(e);
+                }
+            };
+            self.typing_attempt = 0;
+            self.typing_next_at = None;
             if let Some(w) = self.subscribed.clone() {
                 t.subscribe(Some(&w)).map_err(WsError::Connect)?;
             }
@@ -488,6 +511,72 @@ impl WsTransport {
     pub fn close(mut self) {
         self.close_socket();
         if let Some(t) = self.typing.take() {
+            t.close();
+        }
+    }
+
+    /// Reads everything received so far (readiness is edge-triggered) and
+    /// handles it. Returns whether there was nothing.
+    fn receive(&mut self) -> bool {
+        let Some(socket) = self.socket.as_mut() else {
+            return true;
+        };
+        let mut got = Vec::new();
+        let mut broken = false;
+        loop {
+            match wsio::read(socket) {
+                Ok(Some(m)) => got.push(m),
+                Ok(None) => break,
+                Err(_) => {
+                    broken = true;
+                    break;
+                }
+            }
+        }
+        let quiet = got.is_empty() && !broken;
+        for msg in got {
+            self.last_traffic = Instant::now();
+            match msg {
+                Message::Text(t) => {
+                    self.stats.frames += 1;
+                    if !self.on_auth_frame(t.as_str()) {
+                        self.queue.extend(decode_frame(t.as_str()));
+                    }
+                }
+                Message::Pong(_) => {
+                    self.ping_sent_at = None;
+                    self.stats.pongs += 1;
+                }
+                // tungstenite queues the pong itself; flush it.
+                Message::Ping(_) => {
+                    if let Some(s) = self.socket.as_mut() {
+                        let _ = wsio::flush(s, &mut self.io, SEND_PATIENCE);
+                    }
+                }
+                Message::Close(_) => self.lost(),
+                _ => {}
+            }
+        }
+        if broken {
+            self.lost();
+        }
+        quiet
+    }
+
+    /// Reads the typing socket, which nobody else does: token answers, pings
+    /// and closes. A lost one is dropped; `typing` opens it again.
+    fn service_typing(&mut self) {
+        let Some(t) = self.typing.as_mut() else {
+            return;
+        };
+        t.receive();
+        t.heartbeat();
+        // Events are taken from the app socket only.
+        t.queue.clear();
+        let unanswered = t.reauth_deadline.is_some_and(|d| Instant::now() >= d);
+        if (unanswered || !t.is_connected())
+            && let Some(t) = self.typing.take()
+        {
             t.close();
         }
     }
@@ -540,6 +629,7 @@ impl Transport for WsTransport {
             if let Some(e) = &self.failed {
                 return Err(e.to_string());
             }
+            self.service_typing();
             let now = Instant::now();
             if now >= deadline {
                 return Ok(None);
@@ -570,49 +660,10 @@ impl Transport for WsTransport {
                 continue;
             }
             self.heartbeat();
-            let Some(socket) = self.socket.as_mut() else {
+            if self.socket.is_none() {
                 continue;
-            };
-            // Everything received so far (readiness is edge-triggered).
-            let mut got = Vec::new();
-            let mut broken = false;
-            loop {
-                match wsio::read(socket) {
-                    Ok(Some(m)) => got.push(m),
-                    Ok(None) => break,
-                    Err(_) => {
-                        broken = true;
-                        break;
-                    }
-                }
             }
-            let quiet = got.is_empty() && !broken;
-            for msg in got {
-                self.last_traffic = Instant::now();
-                match msg {
-                    Message::Text(t) => {
-                        self.stats.frames += 1;
-                        if !self.on_auth_frame(t.as_str()) {
-                            self.queue.extend(decode_frame(t.as_str()));
-                        }
-                    }
-                    Message::Pong(_) => {
-                        self.ping_sent_at = None;
-                        self.stats.pongs += 1;
-                    }
-                    // tungstenite queues the pong itself; flush it.
-                    Message::Ping(_) => {
-                        if let Some(s) = self.socket.as_mut() {
-                            let _ = wsio::flush(s, &mut self.io, SEND_PATIENCE);
-                        }
-                    }
-                    Message::Close(_) => self.lost(),
-                    _ => {}
-                }
-            }
-            if broken {
-                self.lost();
-            }
+            let quiet = self.receive();
             if quiet {
                 // Sleep until traffic, the caller's deadline, or the next
                 // heartbeat or re-authentication step.
@@ -664,6 +715,8 @@ mod tests {
     /// Test tokens issued at these times get no answer, or a refusal.
     const SILENT: i64 = 777;
     const REFUSED: i64 = 666;
+    /// Pushed to a connection, this makes the server drop it.
+    const HANG_UP: &str = "hang up";
 
     /// A local app-socket server: answers `AUTHENTICATE` with `AUTHENTICATED`,
     /// except for tokens issued at [`SILENT`] (no answer) or [`REFUSED`]
@@ -704,7 +757,9 @@ mod tests {
                     loop {
                         if seen.lock().unwrap().len() == index + 1
                             && let Ok(f) = pushed.lock().unwrap().try_recv()
-                            && wsio::send(&mut ws, &mut io, Message::text(f), patience).is_err()
+                            && (f == HANG_UP
+                                || wsio::send(&mut ws, &mut io, Message::text(f), patience)
+                                    .is_err())
                         {
                             return;
                         }
@@ -847,6 +902,67 @@ mod tests {
         pump_until(&mut t, |t, _| t.is_connected());
         assert_eq!(t.identity(), Some("wallet:0xabc|role:r"));
         assert!(seen.lock().unwrap().len() >= 4);
+    }
+
+    fn typing_client() -> (WsTransport, Seen, Push) {
+        let (url, seen, push) = server();
+        let opts = WsOptions::new(&url, Some(tok("0xabc", "r", 1)), Purpose::App);
+        let mut t = WsTransport::connect(opts).unwrap();
+        t.subscribe(Some("w1")).unwrap();
+        t.send_typing().unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        (t, seen, push)
+    }
+
+    /// Reads the app socket for a moment, as the pump does.
+    fn pump_for(t: &mut WsTransport, d: Duration) {
+        let end = Instant::now() + d;
+        while Instant::now() < end {
+            let _ = t.next(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn typing_still_works_after_two_token_rotations() {
+        let (mut t, seen, _push) = typing_client();
+        for iat in [2, 3] {
+            t.reauthenticate(tok("0xabc", "r", iat));
+            pump_for(&mut t, Duration::from_millis(300));
+        }
+        t.send_typing().unwrap();
+        // Both rotations were accepted on the same typing connection.
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        assert_eq!(seen.lock().unwrap()[1].len(), 3);
+    }
+
+    #[test]
+    fn a_closed_typing_socket_is_opened_again() {
+        let (mut t, seen, push) = typing_client();
+        push.send(HANG_UP.into()).unwrap();
+        pump_for(&mut t, Duration::from_millis(300));
+        t.send_typing().unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 3);
+        assert_eq!(t.stats.connects, 1, "the app socket is untouched");
+    }
+
+    #[test]
+    fn a_failing_typing_socket_is_not_retried_at_once() {
+        let (url, seen, _push) = server();
+        let opts = WsOptions::new(&url, Some(tok("0xabc", "r", 1)), Purpose::App);
+        let mut t = WsTransport::connect(opts).unwrap();
+        t.subscribe(Some("w1")).unwrap();
+        let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+        t.opts.url = format!("ws://{}", closed.local_addr().unwrap());
+        drop(closed);
+        assert!(t.send_typing().is_err());
+        // The endpoint works again, but the delay has not passed.
+        t.opts.url = url;
+        assert!(t.send_typing().is_err());
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        // A fresh token tries at once.
+        t.reauthenticate(tok("0xabc", "r", 2));
+        t.send_typing().unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 2);
     }
 
     #[test]
