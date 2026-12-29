@@ -75,10 +75,20 @@ impl Args {
         let mut data_dir = None;
         let mut command = None;
         let mut opts = HashMap::new();
+        let mut publish_error = None;
         let mut positional = Vec::new();
         while let Some(a) = it.next() {
             if let Some(name) = a.strip_prefix("--") {
                 let value = it.next().ok_or_else(|| format!("--{name} needs a value"))?;
+                // Options can precede the command. Preserve the first
+                // ambiguity until we know whether this is a publication.
+                if publish_error.is_none() {
+                    if opts.contains_key(name) || (name == "data-dir" && data_dir.is_some()) {
+                        publish_error = Some(format!("publish: repeated option --{name}"));
+                    } else if value.starts_with("--") && !publish::FLAGS.contains(&name) {
+                        publish_error = Some(format!("publish: --{name} needs a value"));
+                    }
+                }
                 if name == "data-dir" {
                     data_dir = Some(PathBuf::from(value));
                 } else {
@@ -93,6 +103,11 @@ impl Args {
         let command = command.ok_or(
             "no command (try: serve, waves, login, sync, show, post, e2e, bench, cid, fetch)",
         )?;
+        if command == "publish"
+            && let Some(e) = publish_error
+        {
+            return Err(e);
+        }
         if !positional.is_empty() && !NO_PROFILE.contains(&command.as_str()) {
             return Err(format!("unexpected argument {}", positional[0]));
         }

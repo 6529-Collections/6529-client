@@ -109,6 +109,20 @@ fn an_option_without_its_value_sends_nothing() {
 }
 
 #[test]
+fn conflicting_publish_options_send_nothing() {
+    assert_refused(
+        "repeated",
+        &["--encrypt", "1", "--encrypt", "0"],
+        "repeated option --encrypt",
+    );
+    assert_refused(
+        "missing-value",
+        &["--content-type", "--encrypt"],
+        "--content-type needs a value",
+    );
+}
+
+#[test]
 fn an_extra_argument_sends_nothing() {
     assert_refused("extra", &["encrypt"], "unexpected argument encrypt");
 }

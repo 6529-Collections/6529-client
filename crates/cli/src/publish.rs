@@ -18,7 +18,7 @@
 //!   allowed until the owner decides who publishes and pays (MG8).
 //!
 //! `--encrypt`, `--private-ok` and `--mint` take `1` or `0`. Any other value,
-//! an unknown option or an extra argument is refused before the file is read.
+//! a repeated or unknown option or an extra argument stops publication.
 //!
 //! Object keys of encrypted media are never printed: the command seals,
 //! publishes, fetches back and decrypts in memory, and reports the result.
@@ -55,7 +55,7 @@ const VALUES: [&str; 8] = [
     "content-type",
 ];
 /// Options that are `1` (on) or `0` (off).
-const FLAGS: [&str; 3] = ["encrypt", "private-ok", "mint"];
+pub(super) const FLAGS: [&str; 3] = ["encrypt", "private-ok", "mint"];
 
 /// Refuses a command line that is not fully understood. A mistyped
 /// `--encrypt` must not publish the plaintext.
