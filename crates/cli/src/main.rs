@@ -388,7 +388,8 @@ fn post(args: &Args) -> Result<(), String> {
     .map(|_| ())
 }
 
-pub fn verify_media(args: &Args, store: &mut Store, wave: &str) -> Result<(usize, usize), String> {
+/// Fails if any media item is not accepted.
+pub fn verify_media(args: &Args, store: &mut Store, wave: &str) -> Result<(), String> {
     let cache = MediaCache::new(&args.data_dir.join("media"));
     let fetcher = HttpFetcher::default();
     let (mut ok, mut bad) = (0, 0);
@@ -411,9 +412,13 @@ pub fn verify_media(args: &Args, store: &mut Store, wave: &str) -> Result<(usize
         }
     }
     println!("media: {ok} verified ({by:?}), {bad} not accepted");
-    Ok((ok, bad))
+    if bad > 0 {
+        return Err(format!("{bad} media items not accepted"));
+    }
+    Ok(())
 }
 
+/// Fails if the signed events of any drop are invalid.
 pub fn verify_signed(args: &Args, api: &dyn Api, store: &Store, wave: &str) -> Result<(), String> {
     let mut tally: HashMap<&'static str, usize> = HashMap::new();
     for d in store
@@ -440,6 +445,9 @@ pub fn verify_signed(args: &Args, api: &dyn Api, store: &Store, wave: &str) -> R
         *tally.entry(k).or_default() += 1;
     }
     println!("signed events: {tally:?}");
+    if let Some(n) = tally.get("invalid") {
+        return Err(format!("{n} drops with invalid signed events"));
+    }
     Ok(())
 }
 
@@ -467,9 +475,10 @@ fn e2e(args: &Args) -> Result<(), String> {
         return Err("the post is not in the store exactly once".into());
     }
     println!("== 5. verify media");
-    verify_media(args, &mut store, &wave)?;
+    let media = verify_media(args, &mut store, &wave);
     println!("== 6. verify signed events");
     verify_signed(args, &api, &store, &wave)?;
+    media?;
     println!("e2e: ok");
     Ok(())
 }
@@ -523,7 +532,7 @@ fn run() -> Result<(), String> {
         "post" => post(&args),
         "verify-media" => {
             let mut store = open_store(&args.data_dir)?;
-            verify_media(&args, &mut store, args.get("wave")?).map(|_| ())
+            verify_media(&args, &mut store, args.get("wave")?)
         }
         "verify-signed" => {
             let store = open_store(&args.data_dir)?;
@@ -547,5 +556,77 @@ fn main() -> ExitCode {
             eprintln!("c6529: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use client_core::api::{ApiError, DropRecord, Nonce, Page, Session};
+    use serde_json::{Value, json};
+
+    /// Answers `signed_events` with the given events.
+    struct Signed(Value);
+
+    impl Api for Signed {
+        fn wave_drops(&self, _: &str, _: Page) -> Result<Vec<DropRecord>, ApiError> {
+            unimplemented!()
+        }
+        fn create_drop(&self, _: &Value) -> Result<DropRecord, ApiError> {
+            unimplemented!()
+        }
+        fn signed_events(&self, drop_id: &str) -> Result<Value, ApiError> {
+            Ok(
+                json!({"drop_id": drop_id, "current_event_id": null, "events": self.0, "grants": []}),
+            )
+        }
+        fn session_nonce(&self, _: &str) -> Result<Nonce, ApiError> {
+            unimplemented!()
+        }
+        fn session_login(&self, _: &str, _: &Nonce, _: &str) -> Result<Session, ApiError> {
+            unimplemented!()
+        }
+    }
+
+    fn verify(events: Value) -> Result<(), String> {
+        let mut store = Store::open_in_memory().unwrap();
+        let drop = DropRecord {
+            id: "d1".into(),
+            wave_id: "w".into(),
+            serial_no: 1,
+            created_at: 1000,
+            updated_at: None,
+            author: None,
+            content: "text".into(),
+            media: vec![],
+            is_signed: true,
+            client_drop_id: None,
+            json: "{}".into(),
+        };
+        store.merge("w", &[drop]).unwrap();
+        let args = Args {
+            command: "verify-signed".into(),
+            data_dir: PathBuf::new(),
+            opts: HashMap::new(),
+            positional: Vec::new(),
+        };
+        verify_signed(&args, &Signed(events), &store, "w")
+    }
+
+    #[test]
+    fn verify_signed_fails_on_an_invalid_drop() {
+        // A post event without its grant does not verify.
+        let event = json!({
+            "id": "e1", "kind": client_codec::event::Kind::Post as u16, "kind_version": 1, "wave": "w",
+            "author": "a", "key_type": 1, "device_key": "k", "auth_ref": "g", "seq": 1,
+            "anchor": 0, "claimed_time": 0, "refs": [], "body": null, "body_hash": "",
+            "body_size": 0, "signature": ""
+        });
+        assert!(verify(json!([event])).is_err());
+    }
+
+    #[test]
+    fn verify_signed_accepts_a_drop_without_content_events() {
+        assert_eq!(verify(json!([])), Ok(()));
     }
 }
