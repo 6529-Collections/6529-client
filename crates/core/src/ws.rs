@@ -573,7 +573,6 @@ impl Transport for WsTransport {
                 self.stats.reauth_reconnects += 1;
                 continue;
             }
-            self.heartbeat();
             let Some(socket) = self.socket.as_mut() else {
                 continue;
             };
@@ -616,6 +615,13 @@ impl Transport for WsTransport {
             }
             if broken {
                 self.lost();
+            }
+            // After the read: a pong may have waited for a busy caller.
+            if self.socket.is_some() {
+                self.heartbeat();
+            }
+            if self.socket.is_none() {
+                continue;
             }
             if quiet {
                 // Sleep until traffic, the caller's deadline, or the next
@@ -848,6 +854,47 @@ mod tests {
         assert!(got.contains(&Inbound::Reconnected));
         assert_eq!(seen.lock().unwrap()[1], vec![other.clone()]);
         assert_eq!(t.identity(), Some("wallet:0xdef|role:r"));
+    }
+
+    #[test]
+    fn a_pong_that_waited_for_a_busy_caller_counts() {
+        let (url, _seen, _push) = server();
+        let mut opts = WsOptions::new(&url, Some(tok("0xabc", "r", 1)), Purpose::App);
+        opts.heartbeat = Duration::from_millis(100);
+        opts.pong_timeout = Duration::from_millis(200);
+        let mut t = WsTransport::connect(opts).unwrap();
+        std::thread::sleep(Duration::from_millis(150));
+        // Sends the ping and returns before the pong is read.
+        t.heartbeat();
+        assert_eq!(t.stats.pings_sent, 1);
+        // The caller is busy for longer than the pong timeout.
+        std::thread::sleep(Duration::from_millis(400));
+        let _ = t.next(Duration::from_millis(20));
+        assert_eq!(t.stats.dead_by_heartbeat, 0);
+        assert_eq!(t.stats.pongs, 1);
+        assert!(t.is_connected());
+    }
+
+    #[test]
+    fn a_server_that_never_answers_a_ping_is_dropped() {
+        // Accepts the connection, then never reads again.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let (done, wait) = mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut io = Io::new().unwrap();
+            let p = wsio::Pending::from_std(stream).unwrap();
+            let _ws = wsio::accept(p, &mut io, Instant::now() + Duration::from_secs(5)).unwrap();
+            let _ = wait.recv();
+        });
+        let mut opts = WsOptions::new(&url, None, Purpose::App);
+        opts.heartbeat = Duration::from_millis(50);
+        opts.pong_timeout = Duration::from_millis(100);
+        let mut t = WsTransport::connect(opts).unwrap();
+        pump_until(&mut t, |t, _| t.stats.dead_by_heartbeat == 1);
+        drop(done);
+        server.join().unwrap();
     }
 
     #[test]
