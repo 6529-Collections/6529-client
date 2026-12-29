@@ -286,5 +286,9 @@ pub fn fetch_batch(args: &Args) -> Result<(), String> {
     for (k, n) in by {
         println!("  {n}\t{k}");
     }
+    let failed = results.len() - ok.len();
+    if failed > 0 {
+        return Err(format!("{failed} of {} items failed", results.len()));
+    }
     Ok(())
 }
