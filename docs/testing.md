@@ -7,6 +7,7 @@ The [README examples](../README.md#build-and-try-it) build both programs, recons
 | If you changed… | Run from the repository root | Inspect the result |
 | --- | --- | --- |
 | Desktop startup or HTTP | `cargo test --locked -p client-cli --test serve` | The parent can read the version, close the lifeline and reclaim the profile. |
+| Mobile account or notification handling | [Reader checks](mobile.md#run-the-tests) | A late reply cannot open a Wave for a different account or foreground view. |
 | Pending posts | `cargo test --locked -p client-core outbox` | A retry keeps the request body and an early live update can settle the post. |
 | Delivery and recovery | `cargo test --locked -p client-transport --test conformance` | A stale cursor leads to history repair. |
 | Event interpretation | `cargo test --locked -p client-events --test interim_v1_vectors` | The same signed inputs produce the expected decisions. |

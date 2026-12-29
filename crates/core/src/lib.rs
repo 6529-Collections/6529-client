@@ -31,6 +31,8 @@ pub mod signer_client;
 pub mod store;
 pub mod sync;
 pub mod transport;
+mod wave_owner;
+mod wave_reader;
 pub mod ws;
 pub mod wsio;
 

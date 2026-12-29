@@ -500,6 +500,8 @@ impl Engine {
             rt.messages.clear();
             rt.dirty.clear();
             rt.deleted.clear();
+            // Its confirmation was undone too: the queued message stays.
+            rt.outbox_done.clear();
             rt.outbox = outbox
                 .iter()
                 .filter(|o| o.g == rt.record.g)

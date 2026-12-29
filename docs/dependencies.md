@@ -37,6 +37,10 @@ Direct registry dependencies use exact versions. Commit the workspace lockfile a
 | `windows-sys` | 0.61.2 | cli, serve, signer | Windows credentials, process metrics and console handling |
 | `zeroize` | 1.9.1 | content, e2ee, signer | Clear sensitive buffers |
 
+## Mobile reader
+
+The staging reader in [`client-mobile`](../crates/mobile/Cargo.toml) links only the local `client-core` crate. It reuses the existing HTTP client, session handling and pinned randomness source. The [native adapters](mobile.md) belong to 6529 Mobile. No third-party version changes with this addition.
+
 ## Lockfile updates
 
 The [parity tests](../crates/mls/tests/lock_parity.rs) compare the native graph with the web device lock. They require the reviewed updates to the SQLite, collection, JSON, serialization, pinning and curve dependencies and the signer’s version of ctutils. Keep the stable toolchain and version bounds for the legacy curve dependency. The exact differences and reasons live in the tests.

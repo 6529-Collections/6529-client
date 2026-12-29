@@ -116,7 +116,9 @@ We’d like to extend that API so Desktop can read the Wave history stored under
 
 ### Mobile
 
-[6529 Mobile](https://github.com/6529-Collections/6529-mobile) loads 6529.io in a Capacitor web view, so the website handles reading and posting on both iOS and Android. We’ve [experimented with a native Wave reader](https://github.com/6529-Collections/6529-mobile/blob/main/README.md#environments) in staging, but the apps on the App Store and Google Play ship without Client.
+[6529 Mobile](https://github.com/6529-Collections/6529-mobile) loads 6529.io in a Capacitor web view, so the website handles reading and posting on both iOS and Android. The apps on the App Store and Google Play ship without Client.
+
+The [experimental reader](docs/mobile.md) deals with a narrower question. If you tap a notification after switching profiles, does the selected account still have permission to open that Wave? The Rust library checks the destination against a saved native session in staging. Mobile supplies the platform code that asks for consent and opens the page.
 
 On a phone, it’s particularly useful to be able to reopen a Wave after losing reception. Linking Client into the app as a native library would let us keep a local database for each profile, so the app can load the conversation from disk and catch up when the phone reconnects.
 
@@ -207,6 +209,7 @@ Use synthetic data and disposable profiles for development. Account commands use
 | You want to understand | Start here |
 | --- | --- |
 | Command routing and the Desktop server | [cli](crates/cli) and [serve](crates/serve) |
+| Mobile notification handling in staging | [client-mobile](crates/mobile) and [the reader contract](docs/mobile.md) |
 | Local storage and delivery | [core](crates/core) and [transport](crates/transport) |
 | Requests, signing and event rules | [codec](crates/codec), [signer](crates/signer) and [events](crates/events) |
 | Groups and private messages | [mls](crates/mls) and [e2ee](crates/e2ee) |

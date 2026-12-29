@@ -21,6 +21,7 @@ A host chooses which libraries to link and which processes to start. [`client-cl
 | --- | --- | --- |
 | Check an installed engine | [`c6529 serve`](serve.md) | The host starts a child, holds its credential and closes its input on shutdown. |
 | Read recent drops into a local profile | [`Syncer`](../crates/core/src/sync.rs) | A Rust caller selects a Wave, supplies an API and store, and initiates sync. |
+| Check a Wave notification in a mobile staging build | [Account owner and reader](mobile.md) | The native app owns the session, storage and foreground view. Client checks whether that view can open the requested Wave. |
 | Combine updates from more than one source | [`DeliveryManager`](../crates/transport/src/manager.rs) | The caller supplies adapters and a destination for events. |
 | Decide whether to sign | [`client-signer`](../crates/signer/src/server.rs) | A separate process decodes requests and applies signing policy. |
 | Enroll a device and process group messages | [`Engine`](../crates/e2ee/src/engine.rs) | A Rust caller owns the engine and schedules sync and maintenance. |
