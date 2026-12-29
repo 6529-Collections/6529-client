@@ -15,6 +15,7 @@ pub mod chain;
 pub mod crypto;
 pub mod format;
 pub mod manager;
+mod merge;
 pub mod recovery;
 
 pub use manager::{BackupManager, BackupPhase, BackupSnapshot, RestoreResult};

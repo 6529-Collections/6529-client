@@ -7,7 +7,8 @@
 //!
 //! - **Dropped:** the device record (its key and grant), the MLS state (every
 //!   group's keys and the device's KeyPackages), the outbox with its unsent
-//!   local echoes, and the backup state (it is tied to the device key).
+//!   local echoes and changes, and the backup state (it is tied to the
+//!   device key).
 //! - **Kept:** every conversation and message and the read cursors. The trust
 //!   pins carry over into the next device record.
 //! - **Marked:** each conversation on another suite becomes `superseded`:
@@ -18,8 +19,9 @@
 //! copy. Afterwards `restart(g)` continues a superseded conversation on the
 //! current suite. It does so once: later calls return the same successor.
 
-use crate::engine::{Engine, Extra, SUITE_MOVE};
+use crate::engine::{Engine, Extra, GroupRuntime, SUITE_MOVE};
 use crate::error::{E2eeError, Result};
+use crate::messages::settle_all;
 use crate::records::{GroupStatus, StoredDevice, SuiteMove};
 
 /// What `upgrade` reports: the device moved off an earlier suite and has
@@ -39,7 +41,15 @@ impl Engine {
         }
         let current = self.opts.ciphersuite;
         let mut changed = Vec::new();
-        for mut g in self.store.groups()? {
+        let mut settled = Vec::new();
+        let mut superseded = 0;
+        for g in self.store.groups()? {
+            // Unsent changes go with the outbox too.
+            let ahead = !(g.settled.is_empty() && g.sent_changes.is_empty());
+            let mut rt = GroupRuntime::new(g);
+            settle_all(&mut rt, &self.opts.profile_id, &old.device_key);
+            settled.extend(rt.messages.into_values());
+            let mut g = rt.record;
             let readable = matches!(
                 g.status,
                 GroupStatus::Active | GroupStatus::Invalid | GroupStatus::Restored
@@ -48,6 +58,9 @@ impl Engine {
                 g.status = GroupStatus::Superseded;
                 g.pending_commit = None;
                 g.delayed = false;
+                superseded += 1;
+                changed.push(g);
+            } else if ahead {
                 changed.push(g);
             }
         }
@@ -59,7 +72,7 @@ impl Engine {
             .map(|o| (o.g, o.id))
             .collect();
         let record = SuiteMove {
-            superseded: changed.len(),
+            superseded,
             from: old.grant.signed_suites(),
             to: current,
             at: self.now(),
@@ -67,7 +80,7 @@ impl Engine {
         };
         match self
             .store
-            .supersede_device(self.state_version, &changed, &unsent, &record)
+            .supersede_device(self.state_version, &changed, &settled, &unsent, &record)
         {
             Ok(()) => self.state_version += 1,
             Err(crate::store::StoreError::Conflict) => {

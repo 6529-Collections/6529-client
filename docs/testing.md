@@ -19,7 +19,7 @@ The [README examples](../README.md#build-and-try-it) build both programs, recons
 
 ## Testing independence from a provider
 
-The [event tests](../crates/events/tests/interim_v1_vectors.rs) replay each merge scenario in reverse order. The [transport tests](../crates/transport/tests/conformance.rs) use mock relays and a fake 6529 service to check duplicate delivery, verification and recovery from an expired cursor. Both suites can pass while an application still depends on a hosted service for enrollment or history.
+The [event tests](../crates/events/tests/interim_v1_vectors.rs) replay each merge scenario in reverse order. The [order tests](../crates/events/tests/merge_orders.rs) try every order of short generated conversations. The [transport tests](../crates/transport/tests/conformance.rs) use mock relays and a fake 6529 service to check duplicate delivery, verification and recovery from an expired cursor. These suites can pass while an application still depends on a hosted service for enrollment or history.
 
 The [P2P integration plan](https://github.com/6529-Collections/6529-p2p/blob/main/docs/6529-integration.md) calls for a stronger experiment once the applications support peer delivery. These are proposed acceptance criteria for that integration.
 
@@ -66,6 +66,7 @@ CI also runs the core and transport packages under a Linux limit of 1,024 open f
 | [Live retrieval](../crates/content/tests/live_fetch.rs) | External services | Cargo ignores the live cases by default. Offline checks do not measure availability. |
 | [Local Kubo](../crates/content/tests/kubo_local.rs) | `KUBO_BIN` pointing to Kubo | Set `KUBO_REQUIRED=1` to require it. For offline checks, use the [recorded Kubo vectors](../crates/content/tests/kubo_vectors.rs) as evidence of format compatibility. |
 | [ArLocal](../crates/signer/tests/arweave.rs) | `ARLOCAL_URL` for a disposable emulator | Set `ARLOCAL_REQUIRED=1` to require the emulator test. |
+| [Random backup steps](../crates/e2ee/tests/backup_random.rs) | Time, but no network | The default run covers seeds 1 to 4 for both kinds of device. Devices that may be behind also run seeds 38 and 51 to check deletions and edits. Set `E2EE_RANDOM_RUNS=72` for a longer run or `E2EE_RANDOM_SEED=51` for one case. |
 | [Web peers](../crates/mls/tests/interop.rs) | Node and the pinned modules | Set `MLS_INTEROP_REQUIRED=1` to make a missing runtime a failure. |
 
 Record the platform, source revision, failed cases and optional services used. Avoid sharing environment dumps, profile contents or process startup records. For a performance claim, give the dataset size, build profile, cache state, hardware, number of runs and distribution of results. A unit test's elapsed time is a poor estimate of a user's sync latency.

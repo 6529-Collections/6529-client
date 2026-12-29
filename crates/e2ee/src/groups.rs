@@ -3,6 +3,7 @@
 
 use crate::engine::{Engine, Extra, GroupRuntime};
 use crate::error::Result;
+use crate::messages::settle_all;
 use crate::mls::GroupSummary;
 use crate::notices::notice_message;
 use crate::records::{
@@ -49,6 +50,8 @@ pub fn new_group_record(
         self_update_requested: false,
         roster_check_needed: false,
         sent_seqs: vec![],
+        sent_changes: BTreeMap::new(),
+        settled: BTreeMap::new(),
         read_seq: 0,
         created_at,
         joined_at,
@@ -173,10 +176,17 @@ impl Engine {
         rt.record.updated_at = rt.record.updated_at.max(server_ts);
     }
 
-    pub(crate) fn mark_invalid(&mut self, rt: &mut GroupRuntime, reason: &str, split_view: bool) {
+    pub(crate) fn mark_invalid(
+        &mut self,
+        rt: &mut GroupRuntime,
+        reason: &str,
+        split_view: bool,
+    ) -> Result<()> {
         rt.record.status = GroupStatus::Invalid;
         rt.record.invalid_reason = Some(reason.to_string());
         rt.record.split_view = rt.record.split_view || split_view;
+        settle_all(rt, &self.opts.profile_id, &self.own_key()?);
+        Ok(())
     }
 
     /// Ends local participation: the MLS group is deleted, the timeline kept.
@@ -190,6 +200,7 @@ impl Engine {
         rt.record.status = status;
         rt.record.pending_commit = None;
         rt.record.delayed = false;
+        settle_all(rt, &self.opts.profile_id, &self.own_key()?);
         self.checkpoint(&mut [&mut *rt], Extra::default())
     }
 

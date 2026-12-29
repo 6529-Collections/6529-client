@@ -8,10 +8,12 @@ use crate::directory::RevocationState;
 use crate::engine::{Engine, GroupRuntime};
 use crate::error::{E2eeError, Result};
 use crate::groups::{is_active, member_refs, touch_activity};
-use crate::messages::{PayloadMeta, apply_payload, placeholder_message, undecryptable_id};
+use crate::messages::{
+    PayloadMeta, apply_own, apply_payload, at_log, placeholder_message, undecryptable_id,
+};
 use crate::mls::{ProcessResult, ProposalSummary, StagedSummary};
 use crate::notices::{CommitChange, credential_wallets, derive_commit_notices};
-use crate::payload::decode_payload;
+use crate::payload::{Payload, decode_payload};
 use crate::records::{GroupStatus, NoticeType, StoredNotice};
 use crate::required::{DeviceStatus, MemberRef, is_strict_removal, may_be_idle};
 use crate::validate::{AddedLeafRef, CommitValidationInput, Validation, validate_commit};
@@ -177,7 +179,7 @@ impl Engine {
         let members_before = member_refs(&rt.record);
         if !sender_ok {
             self.mls()?.reject_staged(&g)?;
-            self.mark_invalid(rt, "bad-sender-leaf", false);
+            self.mark_invalid(rt, "bad-sender-leaf", false)?;
             return Ok(());
         }
         let is_required = |k: &str| required.contains(k);
@@ -194,7 +196,7 @@ impl Engine {
         });
         if let Validation::Invalid { reason, split_view } = validation {
             self.mls()?.reject_staged(&g)?;
-            self.mark_invalid(rt, reason, split_view);
+            self.mark_invalid(rt, reason, split_view)?;
             return Ok(());
         }
         let summary = self.mls()?.accept_staged(&g)?;
@@ -298,7 +300,7 @@ impl Engine {
             return Ok(()); // Already applied (our own commit, or a replay).
         }
         if item.epoch > rt.record.epoch {
-            self.mark_invalid(rt, "epoch-gap", false);
+            self.mark_invalid(rt, "epoch-gap", false)?;
             return Ok(());
         }
         if item.kind == Some(EntryKind::Commit) && self.resolve_pending_from_log(rt, item)? {
@@ -312,7 +314,7 @@ impl Engine {
             Ok(r) => r,
             Err(_) => {
                 if item.kind == Some(EntryKind::Commit) {
-                    self.mark_invalid(rt, "mls-process", false);
+                    self.mark_invalid(rt, "mls-process", false)?;
                 }
                 return Ok(());
             }
@@ -328,6 +330,31 @@ impl Engine {
         }
     }
 
+    /// The log reached this device's own edit, delete or reaction: it applies
+    /// here, over earlier entries, as on every other device.
+    fn apply_own_at_seq(&mut self, rt: &mut GroupRuntime, payload: &Payload) -> Result<()> {
+        let own = self.own_key()?;
+        self.load_message(rt, payload.target())?;
+        let profile = &self.opts.profile_id;
+        at_log(rt, payload.target(), profile, &own, |rt| {
+            apply_own(rt, payload, profile, &own);
+        });
+        Ok(())
+    }
+
+    /// Applies this device's own changes below `seq` that the log no longer
+    /// has (pruned before they were read back), at their place in the order.
+    pub(crate) fn apply_skipped(&mut self, rt: &mut GroupRuntime, seq: u64) -> Result<bool> {
+        let later = rt.record.sent_changes.split_off(&seq);
+        let skipped = std::mem::replace(&mut rt.record.sent_changes, later);
+        let before = rt.record.sent_seqs.len();
+        rt.record.sent_seqs.retain(|s| *s >= seq);
+        for payload in skipped.values() {
+            self.apply_own_at_seq(rt, payload)?;
+        }
+        Ok(!skipped.is_empty() || rt.record.sent_seqs.len() != before)
+    }
+
     /// A message this device sent itself, recognized by its ciphertext.
     fn mark_outbox_sent(&mut self, rt: &mut GroupRuntime, item: &LogItem) -> Result<bool> {
         let Some(id) = rt
@@ -340,12 +367,17 @@ impl Engine {
         };
         let entry = rt.outbox.remove(&id);
         rt.outbox_done.insert(id.clone());
-        if entry.is_some_and(|e| e.payload.t() == "msg") && self.load_message(rt, &id)? {
-            if let Some(m) = rt.messages.get_mut(&id) {
-                m.pending = false;
-                m.seq = item.seq;
-                m.server_ts = item.created_at;
-            }
+        if let Some(e) = entry.as_ref().filter(|e| e.payload.t() != "msg") {
+            self.apply_own_at_seq(rt, &e.payload)?;
+        } else if entry.is_some() && self.load_message(rt, &id)? {
+            let own = self.own_key()?;
+            at_log(rt, &id, &self.opts.profile_id, &own, |rt| {
+                if let Some(m) = rt.messages.get_mut(&id) {
+                    m.pending = false;
+                    m.seq = item.seq;
+                    m.server_ts = item.created_at;
+                }
+            });
             rt.dirty.insert(id);
         }
         Ok(true)
@@ -354,6 +386,9 @@ impl Engine {
     fn process_message_item(&mut self, rt: &mut GroupRuntime, item: &LogItem) -> Result<()> {
         if let Some(i) = rt.record.sent_seqs.iter().position(|s| *s == item.seq) {
             rt.record.sent_seqs.remove(i);
+            if let Some(payload) = rt.record.sent_changes.remove(&item.seq) {
+                self.apply_own_at_seq(rt, &payload)?;
+            }
             return Ok(());
         }
         if self.mark_outbox_sent(rt, item)? || self.load_message(rt, &undecryptable_id(item.seq))? {
@@ -408,7 +443,10 @@ impl Engine {
             sig: decrypted.sig.clone(),
             pending: false,
         };
-        apply_payload(rt, &payload, &meta);
+        let own = self.own_key()?;
+        at_log(rt, payload.target(), &self.opts.profile_id, &own, |rt| {
+            apply_payload(rt, &payload, &meta);
+        });
         rt.record.updated_at = rt.record.updated_at.max(item.created_at);
         Ok(())
     }

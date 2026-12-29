@@ -5,6 +5,7 @@
 use crate::backup::format::{BackupGroup, BackupHistory};
 use crate::engine::{Engine, Extra, GroupRuntime};
 use crate::error::Result;
+use crate::messages::accepted;
 use crate::records::{GroupStatus, StoredGroup, StoredMessage};
 use std::collections::BTreeMap;
 
@@ -39,6 +40,8 @@ fn restored_group(g: &BackupGroup, read_seq: u64) -> StoredGroup {
         self_update_requested: false,
         roster_check_needed: false,
         sent_seqs: vec![],
+        sent_changes: BTreeMap::new(),
+        settled: BTreeMap::new(),
         read_seq,
         created_at: g.created_at,
         joined_at: g.joined_at,
@@ -54,7 +57,7 @@ fn restored_group(g: &BackupGroup, read_seq: u64) -> StoredGroup {
 
 impl Engine {
     /// Copies of the decrypted history for the backup (no MLS state, no
-    /// pending sends).
+    /// pending sends, no changes the service has not accepted).
     pub fn backup_history(&self) -> Result<BackupHistory> {
         let mut out = BackupHistory::default();
         for (g, rt) in &self.groups {
@@ -69,8 +72,16 @@ impl Engine {
                 joined_at: r.joined_at,
                 updated_at: r.updated_at,
             });
-            out.messages
-                .extend(self.messages(g).into_iter().filter(|m| !m.pending));
+            let mut settled = match self.own_key() {
+                Ok(own) => accepted(r, &self.opts.profile_id, &own),
+                Err(_) => BTreeMap::new(),
+            };
+            out.messages.extend(
+                self.messages(g)
+                    .into_iter()
+                    .map(|m| settled.remove(&m.id).unwrap_or(m))
+                    .filter(|m| !m.pending),
+            );
         }
         Ok(out)
     }
