@@ -553,6 +553,16 @@ fn a_landed_send_is_confirmed_after_a_catch_up_that_failed_midway() {
     let _ = a.engine.sync();
     let _ = a.engine.send(&g, "second", &[], None);
     assert!(a.engine.messages(&g).iter().any(|m| m.pending));
+    // A restart at the interrupted catch-up, while the lookup still fails:
+    // the undone confirmation must not have reached the store.
+    let mut a = w.device(&alice, "a1", &keys);
+    assert!(
+        a.engine
+            .messages(&g)
+            .iter()
+            .any(|m| m.text == "first" && m.pending),
+        "the first message is still pending on the restarted device"
+    );
     w.ds.state.lock().unwrap().lookups_offline.clear();
     settle(&w, &mut [&mut a, &mut b, &mut c]);
     for d in [&a, &b] {
@@ -564,4 +574,57 @@ fn a_landed_send_is_confirmed_after_a_catch_up_that_failed_midway() {
     let a = w.device(&alice, "a1", &keys);
     assert_eq!(texts(&a.engine, &g), ["first", "second"]);
     assert!(a.engine.messages(&g).iter().all(|m| !m.pending));
+}
+
+/// The companion case: a catch-up that fails midway is undone, but a
+/// message confirmed by an earlier, saved catch-up must stay confirmed
+/// through the rollback and a restart.
+#[test]
+fn a_failed_catch_up_keeps_earlier_confirmations() {
+    let w = World::new();
+    let keys = StateKeyFactory::new();
+    let (alice, bob, carol) = (w.user("alice"), w.user("bob"), w.user("carol"));
+    let mut a = ready(&w, &keys, &alice, "a1");
+    let mut b = ready(&w, &keys, &bob, "b1");
+    let mut c = ready(&w, &keys, &carol, "c1");
+    let g = b
+        .engine
+        .create_conversation(&["alice".into()], ConversationKind::Group, Some("t"))
+        .unwrap();
+    settle(&w, &mut [&mut a, &mut b]);
+    // The answer to the send is lost; the next catch-up finds the message
+    // in the log and confirms it.
+    w.ds.state.lock().unwrap().drop_after_loss = true;
+    w.ds.lose_next_answer("e2ee/groups/:g/messages");
+    a.engine.send(&g, "first", &[], None).unwrap();
+    {
+        let mut s = w.ds.state.lock().unwrap();
+        assert!(s.log_offline && s.sends_offline, "the answer was lost");
+        s.log_offline = false;
+        s.sends_offline = false;
+    }
+    assert!(a.engine.messages(&g).iter().any(|m| m.pending));
+    settle(&w, &mut [&mut a, &mut b]);
+    assert!(a.engine.messages(&g).iter().all(|m| !m.pending));
+    // A later catch-up fails midway and is undone.
+    {
+        let mut s = w.ds.state.lock().unwrap();
+        let key = c.engine.device_key().unwrap().to_ascii_lowercase();
+        s.lookups_offline.insert(key);
+    }
+    b.engine.add_members(&g, &["carol".into()]).unwrap();
+    let _ = a.engine.sync();
+    assert!(a.engine.messages(&g).iter().all(|m| !m.pending));
+    // Still confirmed on a restart while the failure is present.
+    {
+        let a = w.device(&alice, "a1", &keys);
+        assert!(a.engine.messages(&g).iter().all(|m| !m.pending));
+        assert_eq!(texts(&a.engine, &g), ["first"]);
+    }
+    w.ds.state.lock().unwrap().lookups_offline.clear();
+    settle(&w, &mut [&mut a, &mut b, &mut c]);
+    for d in [&a, &b] {
+        assert!(d.engine.messages(&g).iter().all(|m| !m.pending));
+        assert_eq!(texts(&d.engine, &g), ["first"]);
+    }
 }
