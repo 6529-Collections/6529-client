@@ -391,6 +391,32 @@ fn a_new_chain_keeps_a_chunk_that_arrives_during_the_upload() {
 }
 
 #[test]
+fn a_conflict_waits_for_the_competing_append_to_be_listed() {
+    let mut x = shared();
+    x.s.server.hold_newest("alice");
+    x.s.server.state.lock().unwrap().delay_after_conflict = true;
+    assert_eq!(x.m2.backup_now(&mut x.a2.engine), Err(BackupError::Failed));
+    x.m2.backup_now(&mut x.a2.engine).unwrap();
+    x.assert_complete();
+}
+
+#[test]
+fn an_unexpected_append_position_does_not_skip_the_other_writers_chunk() {
+    let mut x = shared();
+    // The last chunk holds a deletion that only the first device saw.
+    // The service accepts a second append at the wrong position instead
+    // of returning a conflict. Both chunks name the same parent.
+    x.s.server.hold_newest("alice");
+    x.s.server.state.lock().unwrap().ignore_expected_once = true;
+    x.m2.backup_now(&mut x.a2.engine).unwrap();
+    assert_eq!(x.s.server.chunk_count("alice"), 1);
+    x.assert_complete();
+    x.a2.engine.send(&x.s.g, "later", &[], None).unwrap();
+    x.m2.backup_now(&mut x.a2.engine).unwrap();
+    x.assert_restores(&["from a2", "later", "one, edited", "only a1", "two"]);
+}
+
+#[test]
 fn a_writer_can_repair_a_broken_tail_and_keep_backing_up() {
     let mut x = shared();
     x.m2.backup_now(&mut x.a2.engine).unwrap();

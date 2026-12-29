@@ -700,15 +700,12 @@ impl BackupManager {
         if self.catch_up(engine)? {
             return Ok(false);
         }
-        let mut local = self.local.clone().ok_or(BackupError::Replaced)?;
-        if local.chain.seq > seen {
+        if self.local.as_ref().is_some_and(|l| l.chain.seq > seen) {
             return Ok(true);
         }
-        let r = self.api.get_backup(&local.backup_id);
-        let backup = self.with_backup(engine, r)?;
-        local.chain.seq = backup.next_seq.saturating_sub(1);
-        self.local = Some(local);
-        Ok(false)
+        // A conflict without any visible new chunk may be a delayed list.
+        // Keep the last verified position and retry after the list catches up.
+        Err(BackupError::Failed)
     }
 
     fn try_append(
@@ -732,6 +729,15 @@ impl BackupManager {
             }
             other => self.with_backup(engine, other)?,
         };
+        if appended.seq != expected {
+            // The server accepted two writes against the same parent. Keep
+            // the old position so catch_up follows both before repair. The
+            // accepted position alone says nothing about the skipped history.
+            local.replace_broken_chain();
+            self.local = Some(local);
+            self.save(engine)?;
+            return Ok(Append::Forked);
+        }
         let tip = ChainTip {
             epoch: link.epoch,
             index: link.index,
@@ -739,25 +745,14 @@ impl BackupManager {
         };
         local.chain = ChainState::at(tip, appended.seq, false);
         local.mark_uploaded(segment, own);
-        let mut forked = false;
-        if link.index == 0 {
-            // A new chain: what came before goes once the snapshot is in.
-            if appended.seq > 1 {
-                local.compact_through_seq =
-                    Some(local.compact_through_seq.unwrap_or(0).max(appended.seq - 1));
-            }
-        } else if appended.seq != expected {
-            // Only a server that ignores expected_seq assigns another seq.
-            forked = true;
-            local.replace_broken_chain();
+        // A new chain: what came before goes once the snapshot is in.
+        if link.index == 0 && appended.seq > 1 {
+            local.compact_through_seq =
+                Some(local.compact_through_seq.unwrap_or(0).max(appended.seq - 1));
         }
         self.local = Some(local);
         self.save(engine)?;
-        Ok(if forked {
-            Append::Forked
-        } else {
-            Append::Appended
-        })
+        Ok(Append::Appended)
     }
 
     /// Restores history from the active backup with a recovery code. A

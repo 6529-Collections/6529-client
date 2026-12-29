@@ -23,6 +23,11 @@ pub struct BackupState {
     generations: BTreeMap<String, Generation>,
     pub quota_bytes: u64,
     pub appends: u32,
+    /// Accept one append even if another device got there first.
+    pub ignore_expected_once: bool,
+    /// Hide a competing append for one list request after a conflict.
+    pub delay_after_conflict: bool,
+    delay_list: bool,
     /// Serve chunks in this seq order instead (a server reordering them).
     pub swap: Option<(u64, u64)>,
     /// The next compaction fails as if the network were down.
@@ -226,11 +231,13 @@ impl E2eeBackupApi for FakeBackupApi {
         }
         let used = usage(&s, &self.profile);
         let quota = s.quota_bytes;
+        let ignore_expected = std::mem::take(&mut s.ignore_expected_once);
         let g = match s.generations.get_mut(id) {
             Some(g) if g.profile == self.profile => g,
             _ => return Err(not_found()),
         };
-        if expected_seq != g.backup.next_seq {
+        if expected_seq != g.backup.next_seq && !ignore_expected {
+            s.delay_list = std::mem::take(&mut s.delay_after_conflict);
             return Err(err(409, "E2EE_BACKUP_SEQ_CONFLICT"));
         }
         if used + size as u64 > quota {
@@ -251,7 +258,13 @@ impl E2eeBackupApi for FakeBackupApi {
     }
 
     fn list_chunks(&self, id: &str, after: u64, limit: u32) -> ApiResult<ApiBackupChunkPage> {
-        let s = self.server.state.lock().unwrap();
+        let mut s = self.server.state.lock().unwrap();
+        if std::mem::take(&mut s.delay_list) {
+            return Ok(ApiBackupChunkPage {
+                items: vec![],
+                next_after_seq: None,
+            });
+        }
         let g = match s.generations.get(id) {
             Some(g) if g.profile == self.profile => g,
             _ => return Err(not_found()),
