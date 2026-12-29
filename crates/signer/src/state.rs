@@ -153,6 +153,7 @@ mod tests {
 
     #[test]
     fn sequences_increase_and_survive_reopen() {
+        let _turn = crate::one_at_a_time();
         let dir = std::env::temp_dir().join(format!("client-signer-state-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut s = StateFile::open(&dir).unwrap();
@@ -167,6 +168,7 @@ mod tests {
 
     #[test]
     fn one_signer_at_a_time_per_state() {
+        let _turn = crate::one_at_a_time();
         let dir = std::env::temp_dir().join(format!("client-signer-lock-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let first = StateFile::open(&dir).unwrap();
@@ -179,6 +181,7 @@ mod tests {
 
     #[test]
     fn a_version_1_state_opens_with_its_grants_unbound() {
+        let _turn = crate::one_at_a_time();
         let dir = std::env::temp_dir().join(format!("client-signer-v1-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

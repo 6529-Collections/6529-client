@@ -633,6 +633,16 @@ mod linux {
             self
         }
 
+        /// Tests: `tool` stands in for secret-tool.
+        #[cfg(test)]
+        pub(super) fn with_tool(tool: &'static str) -> SecretService {
+            SecretService {
+                service: Some("6529-client-test".into()),
+                tool,
+                env: Vec::new(),
+            }
+        }
+
         /// A provider that answers on the session bus: a lookup of an entry
         /// that does not exist must come back clean. libsecret finds the bus
         /// itself (DBUS_SESSION_BUS_ADDRESS, or the systemd user bus), so
@@ -665,6 +675,24 @@ mod linux {
             run_tool(self.tool, args, input, &env)
         }
 
+        /// `None` only if the service holds no such item. A lookup answers a
+        /// dismissed unlock prompt as it answers a missing item, and a caller
+        /// that took a locked key for a missing one would replace it. A
+        /// search lists locked items too, and never prompts.
+        fn absent(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, KeystoreError> {
+            let mut args = vec!["search"];
+            args.extend(self.attrs(name)?);
+            let (code, out, err) = self.run(&args, None)?;
+            match code {
+                Some(0 | 1) if out.trim_ascii().is_empty() && err.is_empty() => Ok(None),
+                Some(0) if !out.trim_ascii().is_empty() => Err(KeystoreError(
+                    "the keyring is locked: unlock it and try again. The stored key was not changed"
+                        .into(),
+                )),
+                _ => Err(Self::failed("search", &err)),
+            }
+        }
+
         fn failed(what: &str, err: &str) -> KeystoreError {
             if err.contains("org.freedesktop.secrets")
                 || err.contains("D-Bus")
@@ -687,10 +715,11 @@ mod linux {
             let (code, out, err) = self.run(&args, None)?;
             match code {
                 // An empty answer is no item too: nothing here stores empty secrets.
-                Some(0) if out.trim_ascii().is_empty() => Ok(None),
+                Some(0) if out.trim_ascii().is_empty() => self.absent(name),
                 Some(0) => secret_from_hex(&out).map(Some),
-                // No item: exit 1 with nothing on stderr.
-                Some(1) if err.is_empty() => Ok(None),
+                // No item, or one the user did not unlock: both exit 1 with
+                // nothing on stderr.
+                Some(1) if err.is_empty() => self.absent(name),
                 _ => Err(Self::failed("read", &err)),
             }
         }
@@ -833,6 +862,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn secret_service_round_trip() {
+        let _turn = crate::one_at_a_time();
         let mut nonce = [0u8; 8];
         getrandom::fill(&mut nonce).unwrap();
         let prefix = format!("6529-client-test/{}", client_codec::hex::encode(&nonce));
@@ -860,10 +890,59 @@ mod tests {
         assert_eq!(ks.get("k").unwrap(), None);
     }
 
+    /// A dismissed unlock prompt must not read as "no key", or the next step
+    /// would create a new wallet over the locked one. The script answers as
+    /// secret-tool 0.21.4 does with GNOME Keyring 46.1.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_locked_key_is_an_error_and_is_never_replaced() {
+        let _turn = crate::one_at_a_time();
+        use std::os::unix::fs::PermissionsExt;
+        for locked in [true, false] {
+            let dir = std::env::temp_dir().join(format!(
+                "client-signer-locked-{}-{locked}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let found = if locked {
+                "echo '[/1]'; echo 'secret-tool: Cannot get secret of a locked object' >&2"
+            } else {
+                ":"
+            };
+            let tool = dir.join("secret-tool");
+            std::fs::write(
+                &tool,
+                format!(
+                    "#!/bin/sh\ncase $1 in\nlookup) exit 1;;\nsearch) {found};;\n\
+                     store) cat > /dev/null; echo x >> '{}/stored';;\nesac\n",
+                    dir.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let ks = SecretService::with_tool(tool.to_str().unwrap().to_string().leak());
+            let created = crate::keys::Keys::load_or_create(&ks)
+                .unwrap_err()
+                .to_string();
+            let stored = dir.join("stored").exists();
+            if locked {
+                assert!(!stored, "a new key was stored over the locked one");
+                assert!(created.contains("locked"), "{created}");
+                assert!(ks.get("wallet").is_err());
+            } else {
+                assert!(stored, "a missing key is created");
+                assert_eq!(ks.get("wallet").unwrap(), None);
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
     /// With no bus to reach, the Secret Service is refused with a clear error.
     #[cfg(target_os = "linux")]
     #[test]
     fn no_session_bus_is_a_clear_error() {
+        let _turn = crate::one_at_a_time();
         let Ok(s) = SecretService::new("6529-client-test/none") else {
             return; // secret-tool is not installed: that error is covered by new()
         };
@@ -880,6 +959,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn exact_credentials_feed_an_external_wallet() {
+        let _turn = crate::one_at_a_time();
         let creds = match os_credentials() {
             Ok(c) => c,
             Err(e) if std::env::var("SECRET_SERVICE_REQUIRED").as_deref() != Ok("1") => {
@@ -917,6 +997,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn keychain_round_trip() {
+        let _turn = crate::one_at_a_time();
         let mut nonce = [0u8; 8];
         getrandom::fill(&mut nonce).unwrap();
         let ks = os_keystore(&format!(
