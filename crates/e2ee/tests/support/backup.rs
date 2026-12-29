@@ -95,6 +95,12 @@ impl BackupServer {
         }
     }
 
+    /// Lose the last chunk and report its old position as available again.
+    pub fn roll_back_tail(&self, profile: &str) {
+        self.hold_newest(profile);
+        self.state.lock().unwrap().held = None;
+    }
+
     /// Makes the newest chunk arrive only while another device appends.
     pub fn hold_newest(&self, profile: &str) {
         let mut s = self.state.lock().unwrap();

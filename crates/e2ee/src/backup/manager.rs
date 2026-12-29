@@ -19,7 +19,7 @@
 
 use super::BackupError;
 use super::api::{ApiBackup, E2eeBackupApi};
-use super::chain::{ChainState, ChainTip, LinkMode, link_chunk};
+use super::chain::{ChainState, ChainTip, LinkMode, Linked, link_chunk};
 use super::crypto::{
     MAX_SEGMENT_BYTES, chunk_hash, derive_chunk_key, new_backup_key, open_envelope, seal_chunk,
     seal_envelope,
@@ -34,7 +34,7 @@ use crate::engine::Engine;
 use crate::types::EngineStatus;
 use client_mls::codec::{b64, unb64};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
 const COMPACT_AT_CHUNKS: u64 = 1000;
@@ -97,10 +97,10 @@ struct LocalState {
     /// it, to tell this device's changes from copies others have updated.
     #[serde(default, skip_serializing_if = "Prints::is_empty")]
     known: Prints,
-    /// Sequences that failed to link when the writer followed the chain.
-    /// Only an explicit repair may pass them after a second failed read.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    broken: BTreeSet<u64>,
+    /// Exact chunks this device submitted at a conflicting position. Only
+    /// these local duplicates can be omitted when rebuilding a fork.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    own_forks: BTreeMap<u64, String>,
 }
 
 impl LocalState {
@@ -148,11 +148,9 @@ impl LocalState {
     /// Moves past one chunk found on the server.
     fn follow(&mut self, seq: u64, linked: Option<ChainTip>) {
         let Some(tip) = linked else {
-            self.broken.insert(seq);
             self.chain.seq = seq;
             return;
         };
-        self.broken.remove(&seq);
         let started = self.chain.index >= 0 && tip.epoch > self.chain.epoch;
         if started && self.chain.restart {
             self.compact_through_seq = Some(self.compact_through_seq.unwrap_or(0).max(seq - 1));
@@ -375,7 +373,7 @@ impl BackupManager {
             group_prints: BTreeMap::new(),
             message_prints: BTreeMap::new(),
             known: Prints::default(),
-            broken: BTreeSet::new(),
+            own_forks: BTreeMap::new(),
         });
         self.save(engine)?;
         self.snapshot.phase = BackupPhase::On;
@@ -440,7 +438,7 @@ impl BackupManager {
             backup = Some(self.with_backup(engine, r)?);
             local.compact_through_seq = None;
             local.known = Prints::default();
-            local.broken.retain(|seq| *seq > through);
+            local.own_forks.retain(|seq, _| *seq > through);
             self.server = None;
         }
         local.last_backup_at = Some(engine.now());
@@ -539,7 +537,7 @@ impl BackupManager {
     /// Reads the server's chunks this device has not read yet. A new chain
     /// replaces them, and they may carry history from other devices that
     /// this one never had. A regular rewrite stops on a failed read. A
-    /// repair salvages every readable record and skips only confirmed breaks.
+    /// repair can skip only a known duplicate from this device.
     fn read_server(&mut self, engine: &mut Engine) -> Result<(), BackupError> {
         let local = self.local.clone().ok_or(BackupError::Replaced)?;
         let mut copy = self
@@ -571,21 +569,20 @@ impl BackupManager {
                 if item.seq <= copy.read_to {
                     return Err(BackupError::Corrupt);
                 }
-                let linked = match self.chunk(engine, &local.backup_id, item.seq)? {
-                    Some(data) => {
-                        link_chunk(&key, &local.backup_id, copy.tip, &data, LinkMode::Adopt)?
-                    }
-                    None => None,
-                };
-                if let Some((tip, json)) = linked {
+                if let Some((tip, json)) =
+                    self.read_link(engine, local, &key, copy.tip, item.seq)?
+                {
                     copy.add(item.seq, decode_segment(&json)?);
                     copy.tip = Some(tip);
-                } else if !local.replacing() || !local.broken.contains(&item.seq) {
-                    return Err(BackupError::Corrupt);
                 }
                 copy.read_to = item.seq;
             }
             if page.next_after_seq.is_none() {
+                if copy.read_to < local.chain.seq
+                    || (copy.read_to == local.chain.seq && copy.tip != local.chain.tip())
+                {
+                    return Err(BackupError::Corrupt);
+                }
                 return Ok(());
             }
             if page.items.is_empty() {
@@ -594,25 +591,33 @@ impl BackupManager {
         }
     }
 
-    /// One chunk's bytes; `None` for one the server answers wrongly or no
-    /// longer has. Another device may compact between the list and the
-    /// download, so a missing chunk alone does not mean the backup is gone.
-    fn chunk(
+    /// A missing chunk could contain another device's deletion. Never
+    /// rewrite past it. Only this device's exact, unlinked duplicate can
+    /// be skipped, since its local changes are included in the rewrite.
+    fn read_link(
         &mut self,
         engine: &mut Engine,
-        backup_id: &str,
+        local: &LocalState,
+        key: &[u8; 32],
+        tip: Option<ChainTip>,
         seq: u64,
-    ) -> Result<Option<Vec<u8>>, BackupError> {
-        match self.api.get_chunk(backup_id, seq) {
+    ) -> Result<Option<Linked>, BackupError> {
+        let chunk = match self.api.get_chunk(&local.backup_id, seq) {
             Err(e) if e.status == 404 => {
-                let r = self.api.get_backup(backup_id);
+                let r = self.api.get_backup(&local.backup_id);
                 self.with_backup(engine, r)?;
-                Ok(None)
+                return Err(BackupError::Corrupt);
             }
-            Err(e) => Err(BackupError::from_api(&e)),
-            Ok(c) if c.seq != seq => Ok(None),
-            Ok(c) => Ok(Some(unb64(&c.data, "chunk").unwrap_or_default())),
+            Err(e) => return Err(BackupError::from_api(&e)),
+            Ok(c) if c.seq != seq => return Err(BackupError::Corrupt),
+            Ok(c) => c,
+        };
+        let data = unb64(&chunk.data, "chunk").map_err(|_| BackupError::Corrupt)?;
+        let linked = link_chunk(key, &local.backup_id, tip, &data, LinkMode::Adopt)?;
+        if linked.is_none() && local.own_forks.get(&seq) != Some(&b64(&chunk_hash(&data))) {
+            return Err(BackupError::Corrupt);
         }
+        Ok(linked)
     }
 
     /// Follows the chunks after this device's last seen seq: its own
@@ -634,17 +639,9 @@ impl BackupManager {
                 .filter(|s| *s > after)
                 .collect();
             for seq in &items {
-                let linked = match self.chunk(engine, &local.backup_id, *seq)? {
-                    Some(data) => link_chunk(
-                        &key,
-                        &local.backup_id,
-                        local.chain.tip(),
-                        &data,
-                        LinkMode::Adopt,
-                    )?
-                    .map(|(t, _)| t),
-                    None => None,
-                };
+                let linked = self
+                    .read_link(engine, &local, &key, local.chain.tip(), *seq)?
+                    .map(|(t, _)| t);
                 forked = linked.is_none();
                 local.follow(*seq, linked);
                 after = *seq;
@@ -704,33 +701,23 @@ impl BackupManager {
         if self.local.as_ref().is_some_and(|l| l.chain.seq > seen) {
             return Ok(true);
         }
-        // An empty list can lag a competing write. Check the exact missing
-        // position twice, on separate attempts, before repairing a lost tail.
-        // Never jump over unread history based only on the advertised end.
-        let mut local = self.local.clone().ok_or(BackupError::Replaced)?;
-        let seq = seen + 1;
+        // A delayed list can catch up. A missing position or a server
+        // rollback cannot be repaired safely from one device's history.
+        let local = self.local.clone().ok_or(BackupError::Replaced)?;
         let r = self.api.get_backup(&local.backup_id);
         let backup = self.with_backup(engine, r)?;
-        if backup.next_seq <= seq {
-            return Err(BackupError::Failed);
+        let seq = seen + 1;
+        if backup.next_seq < seq {
+            return Err(BackupError::Corrupt);
         }
-        match self.api.get_chunk(&local.backup_id, seq) {
-            Err(e) if e.status == 404 => {
-                let first = local.broken.insert(seq);
-                if !first {
-                    local.chain.seq = seq;
-                }
-                self.local = Some(local);
-                if first {
-                    self.save(engine)?;
-                    return Err(BackupError::Failed);
-                }
-                // The caller saves this position with the restart flag.
-                Ok(false)
+        if backup.next_seq > seq {
+            match self.api.get_chunk(&local.backup_id, seq) {
+                Err(e) if e.status == 404 => return Err(BackupError::Corrupt),
+                Err(e) => return Err(BackupError::from_api(&e)),
+                Ok(_) => {}
             }
-            Err(e) => Err(BackupError::from_api(&e)),
-            Ok(_) => Err(BackupError::Failed),
         }
+        Err(BackupError::Failed)
     }
 
     fn try_append(
@@ -754,7 +741,13 @@ impl BackupManager {
             }
             other => self.with_backup(engine, other)?,
         };
-        if appended.seq != expected {
+        if appended.seq < expected {
+            return Err(BackupError::Corrupt);
+        }
+        if appended.seq > expected {
+            local
+                .own_forks
+                .insert(appended.seq, b64(&chunk_hash(&data)));
             // The server accepted two writes against the same parent. Keep
             // the old position so catch_up follows both before repair. The
             // accepted position alone says nothing about the skipped history.
@@ -821,7 +814,7 @@ impl BackupManager {
             group_prints: prints.groups,
             message_prints: prints.messages,
             known: Prints::default(),
-            broken: BTreeSet::new(),
+            own_forks: BTreeMap::new(),
         });
         self.save(engine)?;
         self.snapshot.phase = BackupPhase::On;

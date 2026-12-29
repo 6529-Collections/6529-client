@@ -391,18 +391,30 @@ fn a_new_chain_keeps_a_chunk_that_arrives_during_the_upload() {
 }
 
 #[test]
-fn a_permanently_missing_position_can_be_repaired_after_a_restart() {
+fn a_permanently_missing_position_keeps_the_old_chain_after_a_restart() {
     let mut x = shared();
     x.m2.backup_now(&mut x.a2.engine).unwrap();
     x.s.server.consume_position("alice");
     x.a2.engine.send(&x.s.g, "more", &[], None).unwrap();
-    assert_eq!(x.m2.backup_now(&mut x.a2.engine), Err(BackupError::Failed));
+    for _ in 0..2 {
+        assert_eq!(x.m2.backup_now(&mut x.a2.engine), Err(BackupError::Corrupt));
+        x.m2 = BackupManager::new(Box::new(x.s.server.client("alice")));
+        x.m2.refresh(&mut x.a2.engine).unwrap();
+    }
     assert!(x.s.server.chunk_count("alice") > 1);
-    x.m2 = BackupManager::new(Box::new(x.s.server.client("alice")));
-    x.m2.refresh(&mut x.a2.engine).unwrap();
+}
+
+#[test]
+fn a_server_rollback_never_moves_the_writer_backwards() {
+    let mut x = shared();
     x.m2.backup_now(&mut x.a2.engine).unwrap();
-    assert_eq!(x.s.server.chunk_count("alice"), 1);
-    x.assert_restores(&["from a2", "more", "one, edited", "only a1", "two"]);
+    x.s.server.roll_back_tail("alice");
+    let before = x.s.server.chunk_count("alice");
+    x.a2.engine.send(&x.s.g, "more", &[], None).unwrap();
+    for _ in 0..2 {
+        assert_eq!(x.m2.backup_now(&mut x.a2.engine), Err(BackupError::Corrupt));
+        assert_eq!(x.s.server.chunk_count("alice"), before);
+    }
 }
 
 #[test]
@@ -432,27 +444,21 @@ fn an_unexpected_append_position_does_not_skip_the_other_writers_chunk() {
 }
 
 #[test]
-fn a_writer_can_repair_a_broken_tail_and_keep_backing_up() {
+fn a_missing_deletion_stops_a_rewrite_until_the_device_can_read_it() {
     let mut x = shared();
+    let before = x.s.server.chunk_count("alice");
+    // The last chunk holds the first device's deletion. Even repeated
+    // missing responses must never let a stale writer erase that change.
+    x.s.server.state.lock().unwrap().swap = Some((before as u64, 9999));
+    for _ in 0..3 {
+        assert_eq!(x.m2.backup_now(&mut x.a2.engine), Err(BackupError::Corrupt));
+        assert_eq!(x.s.server.chunk_count("alice"), before);
+    }
+    x.s.server.state.lock().unwrap().swap = None;
+    x.s.server.report_chunk_count("alice", 1000);
     x.m2.backup_now(&mut x.a2.engine).unwrap();
-    x.s.a1.engine.sync().unwrap();
-    // The first device sees a new chunk from the other writer but cannot
-    // read it, even on a second download. It has all four messages locally.
-    let tail = x.s.server.chunk_count("alice") as u64;
-    x.s.server.state.lock().unwrap().swap = Some((tail, 9999));
-    x.s.a1.engine.send(&x.s.g, "repair", &[], None).unwrap();
-    x.m1.backup_now(&mut x.s.a1.engine).unwrap();
     assert_eq!(x.s.server.chunk_count("alice"), 1);
-    x.s.a1.engine.send(&x.s.g, "later", &[], None).unwrap();
-    x.m1.backup_now(&mut x.s.a1.engine).unwrap();
-    x.assert_restores(&[
-        "from a2",
-        "later",
-        "one, edited",
-        "only a1",
-        "repair",
-        "two",
-    ]);
+    x.assert_complete();
 }
 
 #[test]
