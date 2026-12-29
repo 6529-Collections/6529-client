@@ -418,6 +418,23 @@ fn a_server_rollback_never_moves_the_writer_backwards() {
 }
 
 #[test]
+fn a_compacted_listing_is_retried_on_the_new_chain() {
+    let mut x = shared();
+    x.s.server.report_chunk_count("alice", 1000);
+    x.m2.backup_now(&mut x.a2.engine).unwrap();
+    assert_eq!(x.s.server.chunk_count("alice"), 1);
+    // The first writer saw the fourth chunk listed just before compaction.
+    x.s.server.state.lock().unwrap().stale_seq = Some(4);
+    x.s.a1.engine.send(&x.s.g, "later", &[], None).unwrap();
+    assert_eq!(
+        x.m1.backup_now(&mut x.s.a1.engine),
+        Err(BackupError::Failed)
+    );
+    x.m1.backup_now(&mut x.s.a1.engine).unwrap();
+    x.assert_restores(&["from a2", "later", "one, edited", "only a1", "two"]);
+}
+
+#[test]
 fn a_conflict_waits_for_the_competing_append_to_be_listed() {
     let mut x = shared();
     x.s.server.hold_newest("alice");

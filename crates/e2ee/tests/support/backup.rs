@@ -28,6 +28,8 @@ pub struct BackupState {
     /// Hide a competing append for one list request after a conflict.
     pub delay_after_conflict: bool,
     delay_list: bool,
+    /// Return a stale listing from just before another device compacted.
+    pub stale_seq: Option<u64>,
     /// Serve chunks in this seq order instead (a server reordering them).
     pub swap: Option<(u64, u64)>,
     /// The next compaction fails as if the network were down.
@@ -275,6 +277,16 @@ impl E2eeBackupApi for FakeBackupApi {
 
     fn list_chunks(&self, id: &str, after: u64, limit: u32) -> ApiResult<ApiBackupChunkPage> {
         let mut s = self.server.state.lock().unwrap();
+        if let Some(seq) = s.stale_seq.take() {
+            return Ok(ApiBackupChunkPage {
+                items: vec![ApiBackupChunk {
+                    seq,
+                    size: 4096,
+                    created_at: 0,
+                }],
+                next_after_seq: None,
+            });
+        }
         if std::mem::take(&mut s.delay_list) {
             return Ok(ApiBackupChunkPage {
                 items: vec![],

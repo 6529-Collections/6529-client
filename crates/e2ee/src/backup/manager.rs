@@ -511,6 +511,22 @@ impl BackupManager {
         self.read_server(engine)?;
         let mut local = self.local.clone().ok_or(BackupError::Replaced)?;
         let server = self.server.as_ref().ok_or(BackupError::Failed)?;
+        if server.read_to < local.chain.seq {
+            // The list can temporarily omit the last verified append.
+            // Post ordinary changes at the verified position. A later run
+            // can resume compaction after it has seen the whole chain.
+            if !local.chain.restart || local.compact_through_seq.is_some() || local.known.is_empty()
+            {
+                return Err(BackupError::Corrupt);
+            }
+            local.chain.restart = false;
+            local.group_prints = std::mem::take(&mut local.known.groups);
+            local.message_prints = std::mem::take(&mut local.known.messages);
+            let segments = pack_segments(&local.changed(&history), MAX_SEGMENT_BYTES, now)?;
+            self.local = Some(local);
+            self.save(engine)?;
+            return Ok((segments, own));
+        }
         let through = if local.chain.restart {
             u64::MAX
         } else {
@@ -578,9 +594,7 @@ impl BackupManager {
                 copy.read_to = item.seq;
             }
             if page.next_after_seq.is_none() {
-                if copy.read_to < local.chain.seq
-                    || (copy.read_to == local.chain.seq && copy.tip != local.chain.tip())
-                {
+                if copy.read_to == local.chain.seq && copy.tip != local.chain.tip() {
                     return Err(BackupError::Corrupt);
                 }
                 return Ok(());
@@ -606,6 +620,13 @@ impl BackupManager {
             Err(e) if e.status == 404 => {
                 let r = self.api.get_backup(&local.backup_id);
                 self.with_backup(engine, r)?;
+                // A concurrent rewrite can remove the old prefix between
+                // listing and download. Retry against the replacement.
+                let r = self.api.list_chunks(&local.backup_id, 0, 1);
+                let page = self.with_backup(engine, r)?;
+                if page.items.first().is_some_and(|item| item.seq > seq) {
+                    return Err(BackupError::Failed);
+                }
                 return Err(BackupError::Corrupt);
             }
             Err(e) => return Err(BackupError::from_api(&e)),
