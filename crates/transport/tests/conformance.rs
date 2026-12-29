@@ -217,6 +217,69 @@ fn mock_relays_pass_the_suite() {
     assert_eq!(sink.event_count(WAVE), 36);
 }
 
+/// A hosted source with one drop, and a relay holding an event it lacks.
+fn hosted_and_relay() -> (
+    LegacyHarness,
+    MockRelay,
+    Device,
+    client_transport::manager::DeliveryManager<MemorySink>,
+) {
+    let h = LegacyHarness::new();
+    h.api.0.lock().unwrap().create("on the service");
+    let relay = MockRelay::new("relay");
+    let device = Device::new();
+    relay.ingest(device.post("only on the relay"), Vec::new());
+    let rights: Arc<dyn RightsSource> = Arc::new(StaticRights {
+        grants: vec![device.grant.clone()],
+    });
+    let m = client_transport::manager::DeliveryManager::new(
+        vec![
+            h.adapters[0].clone() as Arc<dyn Transport>,
+            Arc::new(relay.clone()),
+        ],
+        Some(rights),
+        MemorySink::default(),
+    );
+    (h, relay, device, m)
+}
+
+#[test]
+fn a_relay_opened_after_the_service_brings_its_history() {
+    let (_h, _relay, _device, mut m) = hosted_and_relay();
+    m.follow(WAVE).unwrap();
+    let _ = m.poll(Duration::from_millis(200));
+    assert_eq!(m.sink.legacy_count(WAVE), 1);
+    assert_eq!(m.sink.event_count(WAVE), 1);
+}
+
+#[test]
+fn a_relay_with_its_own_cursor_replays_without_a_history_request() {
+    use client_transport::manager::Delivery;
+    let (_h, relay, device, mut m) = hosted_and_relay();
+    m.follow(WAVE).unwrap();
+    relay.ingest(device.post("live"), Vec::new());
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline && m.sink.event_count(WAVE) < 2 {
+        let _ = m.poll(Duration::from_millis(50));
+    }
+    let cursor = m.cursor(&relay.id(), WAVE).cloned();
+    assert!(cursor.is_some());
+    m.unfollow(WAVE);
+    relay.ingest(device.post("while closed"), Vec::new());
+    let opened = m.follow(WAVE).unwrap();
+    assert!(
+        !opened
+            .iter()
+            .any(|d| matches!(d, Delivery::Repaired { source, .. } | Delivery::Duplicate { source, .. } if *source == relay.id())),
+        "{opened:?}"
+    );
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline && m.sink.event_count(WAVE) < 3 {
+        let _ = m.poll(Duration::from_millis(50));
+    }
+    assert_eq!(m.sink.event_count(WAVE), 3);
+}
+
 #[test]
 fn a_forged_event_is_not_stored() {
     let relay = MockRelay::new("a");

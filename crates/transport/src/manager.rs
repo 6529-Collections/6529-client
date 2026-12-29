@@ -289,7 +289,9 @@ impl<S: EventSink> DeliveryManager<S> {
                         at: Position::Serial(s),
                     })
                 })
-                .filter(|c| src.caps().replay || matches!(c.at, Position::Serial(_)));
+                // A serial is a place in the service's log. A replaying source
+                // cannot resume there, so it is caught up like a first open.
+                .filter(|c| src.caps().replay != matches!(c.at, Position::Serial(_)));
             match src.subscribe(Filter::wave(wave), since.clone(), self.tx.clone()) {
                 Ok(sub) => {
                     self.subs.insert((i, sub), wave.to_string());
