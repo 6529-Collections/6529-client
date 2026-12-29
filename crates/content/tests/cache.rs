@@ -225,6 +225,75 @@ fn purges_at_once_and_labels_block_refetch() {
     assert_eq!(c.stats().unwrap().blocked, 2);
 }
 
+/// Puts a directory where the object's file was, so removing it fails.
+fn make_unremovable(dir: &Dir, c: &ContentCache, id: &ContentId) -> PathBuf {
+    let sha = c.entry(id).unwrap().unwrap().sha256;
+    let path = dir.0.join("content/objects").join(&sha[..2]).join(&sha);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    path
+}
+
+#[test]
+fn a_purge_that_fails_still_blocks_and_can_be_retried() {
+    for why in [PurgeReason::Label, PurgeReason::Tombstone] {
+        let dir = Dir::new(&format!("purge-retry-{why:?}"));
+        let (mut c, _) = open(&dir, CacheCaps::DESKTOP);
+        let v = object(1, 10);
+        c.put(&v, &meta(CacheClass::Followed)).unwrap();
+        let path = make_unremovable(&dir, &c, v.content_id());
+        assert!(c.purge(v.content_id(), why).is_err());
+        let blocks = why == PurgeReason::Label;
+        assert_eq!(c.is_blocked(v.content_id()).unwrap(), blocks);
+
+        // After a restart, with a removable file again, the retry removes it.
+        drop(c);
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, v.as_bytes()).unwrap();
+        let (mut c, _) = open(&dir, CacheCaps::DESKTOP);
+        c.purge(v.content_id(), why).unwrap();
+        assert!(!path.exists(), "{why:?}");
+        assert_eq!(c.entry(v.content_id()).unwrap(), None);
+        assert_eq!(c.is_blocked(v.content_id()).unwrap(), blocks);
+    }
+}
+
+#[test]
+fn an_object_whose_purge_failed_is_not_served() {
+    let dir = Dir::new("purge-unserved");
+    let (mut c, _) = open(&dir, CacheCaps::DESKTOP);
+    let v = object(1, 10);
+    c.put(&v, &meta(CacheClass::Followed)).unwrap();
+    c.add_ref(v.content_id()).unwrap();
+    let path = make_unremovable(&dir, &c, v.content_id());
+    assert!(c.release_ref(v.content_id()).is_err());
+
+    // The intact file is still there after a restart: it is removed, not read.
+    drop(c);
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::write(&path, v.as_bytes()).unwrap();
+    let (mut c, _) = open(&dir, CacheCaps::DESKTOP);
+    assert_eq!(c.get(v.content_id()).unwrap(), None);
+    assert!(!path.exists());
+    assert_eq!(c.entry(v.content_id()).unwrap(), None);
+}
+
+#[test]
+fn an_object_that_cannot_be_removed_does_not_stop_eviction() {
+    let dir = Dir::new("evict-skip");
+    let (mut c, t) = open(&dir, SMALL);
+    let stuck = object(1, 100);
+    c.put(&stuck, &meta(CacheClass::Viewed)).unwrap();
+    make_unremovable(&dir, &c, stuck.content_id());
+    for n in 2..6 {
+        t.fetch_add(10, Ordering::SeqCst);
+        c.put(&object(n, 100), &meta(CacheClass::Viewed)).unwrap();
+    }
+    assert!(c.entry(stuck.content_id()).unwrap().is_some());
+    assert!(c.entry(object(5, 100).content_id()).unwrap().is_some());
+    assert_eq!(c.stats().unwrap().main_bytes, 300);
+}
+
 #[test]
 fn private_media_is_ciphertext_only_and_ids_share_one_copy() {
     let dir = Dir::new("private");

@@ -357,7 +357,8 @@ impl ContentCache {
             Err(e) => return Err(io_err(e)),
         };
         if crate::hex(&sha256(&bytes)) != row.sha256 || bytes.len() as u64 != row.size {
-            self.delete_row(&key, &row.sha256)?;
+            // If the file cannot be removed, the next `put` replaces it.
+            let _ = self.delete_row(&key, &row.sha256);
             let _ = std::fs::remove_file(&path);
             return Ok(None);
         }
@@ -407,16 +408,14 @@ impl ContentCache {
         self.entry_by_key(&cache_key(id))
     }
 
-    /// Deletes a row, and its file when no other row shares it.
+    /// Deletes a row, and its file when no other row shares it. The file
+    /// goes first: if that fails, the row stays and a retry can finish.
     fn delete_row(&mut self, key: &str, sha_hex: &str) -> Result<(), ContentError> {
-        self.db
-            .execute("DELETE FROM content WHERE id = ?1", [key])
-            .map_err(db_err)?;
         let shared: i64 = self
             .db
             .query_row(
-                "SELECT COUNT(*) FROM content WHERE sha256 = ?1",
-                [sha_hex],
+                "SELECT COUNT(*) FROM content WHERE sha256 = ?1 AND id != ?2",
+                [sha_hex, key],
                 |r| r.get(0),
             )
             .map_err(db_err)?;
@@ -427,6 +426,9 @@ impl ContentCache {
                 Err(e) => return Err(io_err(e)),
             }
         }
+        self.db
+            .execute("DELETE FROM content WHERE id = ?1", [key])
+            .map_err(db_err)?;
         Ok(())
     }
 
@@ -489,12 +491,11 @@ impl ContentCache {
         Ok(())
     }
 
-    /// Removes `id` now. A label or denylist purge also blocks refetching.
+    /// Removes `id` now. A label or denylist purge also blocks refetching,
+    /// and the block holds even if the removal fails. After an error, call
+    /// it again to finish the removal.
     pub fn purge(&mut self, id: &ContentId, why: PurgeReason) -> Result<(), ContentError> {
         let key = cache_key(id);
-        if let Some(row) = self.entry_by_key(&key)? {
-            self.delete_row(&key, &row.sha256)?;
-        }
         if why.blocks_refetch() {
             self.db
                 .execute(
@@ -503,6 +504,14 @@ impl ContentCache {
                     params![key, why.as_str(), (self.clock)()],
                 )
                 .map_err(db_err)?;
+        }
+        if let Some(row) = self.entry_by_key(&key)? {
+            // If the file cannot be removed, its row stays for a retry. A
+            // size that does not match keeps `get` from serving it.
+            self.db
+                .execute("UPDATE content SET size = 0 WHERE id = ?1", [&key])
+                .map_err(db_err)?;
+            self.delete_row(&key, &row.sha256)?;
         }
         Ok(())
     }
@@ -551,7 +560,8 @@ impl ContentCache {
     /// Evicts until both caps hold: `Viewed` first by least recent access,
     /// then `Followed`, `PrivateCiphertext` and expired pins by oldest
     /// access. Own uploads before their receipts and live pins are never
-    /// evicted.
+    /// evicted. An object that cannot be removed is skipped and tried again
+    /// next time; it is an error only if a cap is still exceeded.
     pub fn enforce_caps(&mut self) -> Result<(), ContentError> {
         let now = (self.clock)();
         if let Some(window) = self.caps.followed_window_ms {
@@ -564,7 +574,7 @@ impl ContentCache {
                 ],
             )?;
             for (key, sha) in old {
-                self.delete_row(&key, &sha)?;
+                let _ = self.delete_row(&key, &sha);
             }
         }
         for thumbnails in [false, true] {
@@ -595,11 +605,19 @@ impl ContentCache {
                     ],
                 )?
             };
+            let mut failed = None;
             for (key, sha) in order {
                 if self.bytes_in(thumbnails)? <= cap {
                     break;
                 }
-                self.delete_row(&key, &sha)?;
+                if let Err(e) = self.delete_row(&key, &sha) {
+                    failed.get_or_insert(e);
+                }
+            }
+            if let Some(e) = failed
+                && self.bytes_in(thumbnails)? > cap
+            {
+                return Err(e);
             }
         }
         Ok(())
