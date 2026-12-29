@@ -520,3 +520,48 @@ fn a_failing_send_that_landed_after_all_ends_the_stall() {
     assert!(!a.engine.conversation(&g).unwrap().delayed);
     assert!(a.engine.messages(&g).iter().all(|m| !m.pending));
 }
+
+/// A send lands but its answer is lost. The catch-up that finds it in the
+/// log fails further down the same page and is undone, so the message must
+/// stay queued until a later catch-up confirms it.
+#[test]
+fn a_landed_send_is_confirmed_after_a_catch_up_that_failed_midway() {
+    let w = World::new();
+    let keys = StateKeyFactory::new();
+    let (alice, bob, carol) = (w.user("alice"), w.user("bob"), w.user("carol"));
+    let mut a = ready(&w, &keys, &alice, "a1");
+    let mut b = ready(&w, &keys, &bob, "b1");
+    let mut c = ready(&w, &keys, &carol, "c1");
+    let g = b
+        .engine
+        .create_conversation(&["alice".into()], ConversationKind::Group, Some("t"))
+        .unwrap();
+    settle(&w, &mut [&mut a, &mut b]);
+    w.ds.state.lock().unwrap().drop_after_loss = true;
+    w.ds.lose_next_answer("e2ee/groups/:g/messages");
+    a.engine.send(&g, "first", &[], None).unwrap();
+    {
+        let mut s = w.ds.state.lock().unwrap();
+        assert!(s.log_offline && s.sends_offline, "the answer was lost");
+        s.log_offline = false;
+        s.sends_offline = false;
+        let key = c.engine.device_key().unwrap().to_ascii_lowercase();
+        s.lookups_offline.insert(key);
+    }
+    // Carol's device cannot be looked up while Alice reads the page.
+    b.engine.add_members(&g, &["carol".into()]).unwrap();
+    let _ = a.engine.sync();
+    let _ = a.engine.send(&g, "second", &[], None);
+    assert!(a.engine.messages(&g).iter().any(|m| m.pending));
+    w.ds.state.lock().unwrap().lookups_offline.clear();
+    settle(&w, &mut [&mut a, &mut b, &mut c]);
+    for d in [&a, &b] {
+        let all = d.engine.messages(&g);
+        assert!(all.iter().all(|m| !m.pending && !m.undecryptable));
+        assert_eq!(texts(&d.engine, &g), ["first", "second"]);
+    }
+    // The same after a restart.
+    let a = w.device(&alice, "a1", &keys);
+    assert_eq!(texts(&a.engine, &g), ["first", "second"]);
+    assert!(a.engine.messages(&g).iter().all(|m| !m.pending));
+}
