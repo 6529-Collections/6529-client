@@ -652,6 +652,53 @@ fn the_release_already_held_reloads_after_a_restart() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A release whose save failed is saved by the retry, so a restart cannot
+/// go back to the older one.
+#[test]
+fn a_release_that_could_not_be_saved_is_saved_on_retry() {
+    let dir = std::env::temp_dir().join(format!(
+        "client-signer-release-save-{}-{}",
+        std::process::id(),
+        NOW
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let load = |s: &mut Signer, r: &(String, String)| {
+        s.handle(Request::LoadSanctions {
+            release: r.0.clone(),
+            payload: r.1.clone(),
+        })
+    };
+    let loaded = |sequence| Response::SanctionsLoaded {
+        sequence,
+        expired: false,
+    };
+    let mut s = signer_in(&dir);
+    let (wallet, _) = identity(&mut s);
+    let login = desktop_login(&wallet, "api.6529.io", NOW);
+    let clean = release(1, "0x1000000000000000000000000000000000000001");
+    let listed = release(2, &wallet);
+    assert_eq!(load(&mut s, &clean), loaded(1));
+
+    // Saving fails: a directory where the state's temporary file goes.
+    let blocked = dir.join("signer-state.json.tmp");
+    std::fs::create_dir_all(&blocked).unwrap();
+    assert_eq!(refusal(load(&mut s, &listed)), Refusal::Keystore);
+    assert_eq!(refusal(load(&mut s, &listed)), Refusal::Keystore);
+    // The newer list is in force all the same, and the older one stays out.
+    assert_eq!(refusal(sign(&mut s, login.clone())), Refusal::Sanctioned);
+    assert_eq!(refusal(load(&mut s, &clean)), Refusal::Invalid);
+
+    std::fs::remove_dir_all(&blocked).unwrap();
+    assert_eq!(load(&mut s, &listed), loaded(2));
+    drop(s);
+    let mut s = signer_in(&dir);
+    identity(&mut s);
+    assert_eq!(refusal(load(&mut s, &clean)), Refusal::Invalid);
+    assert_eq!(refusal(sign(&mut s, login)), Refusal::Sanctioned);
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A canonical body from JSON.
 fn body(v: serde_json::Value) -> String {
     cjson::canonical_serde(&v, cjson::Mode::Js).unwrap()
