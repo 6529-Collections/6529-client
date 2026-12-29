@@ -152,12 +152,21 @@ pub fn send(
         strip(store, &mut request)?;
         result = api.create_drop(&request);
     }
+    // An expired sign-in (401) says nothing about the post itself. After an
+    // unreadable success answer the server may hold the post, and only the
+    // id lets a retry find it instead of posting twice.
+    let has_id = request.get("client_drop_id").is_some();
+    let try_again = |e: &ApiError| match e {
+        ApiError::Http { status: 401, .. } => true,
+        ApiError::Decode(_) => has_id,
+        e => e.retryable(),
+    };
     match result {
         Ok(drop) => {
             settle(store, &row, &drop)?;
             Ok(Sent::Posted(drop))
         }
-        Err(e) if e.retryable() => {
+        Err(e) if try_again(&e) => {
             let next = transition(
                 store,
                 &row,
@@ -393,6 +402,60 @@ mod tests {
             Sent::Nothing,
             "terminal"
         );
+    }
+
+    /// The first attempt fails with `error`; the post waits and the second
+    /// attempt sends the same body.
+    fn kept_and_resent(error: ApiError) {
+        let api = FakeApi::default();
+        let mut store = Store::open_in_memory().unwrap();
+        let row = enqueue(&mut store, &post("keep me"), 0).unwrap();
+        *api.fail_next_create.lock().unwrap() = Some(error.clone());
+        let r = send(&api, &mut store, &row.client_id, 10_000).unwrap();
+        assert_eq!(
+            r,
+            Sent::RetryLater {
+                at: Some(11_000),
+                error: error.to_string()
+            }
+        );
+        assert_eq!(
+            due(&store, "w", 11_000).unwrap(),
+            vec![row.client_id.clone()]
+        );
+        let Sent::Posted(_) = send(&api, &mut store, &row.client_id, 11_000).unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            api.created.lock().unwrap()[0].to_string(),
+            row.request,
+            "byte-identical retry"
+        );
+    }
+
+    #[test]
+    fn an_expired_sign_in_keeps_the_post() {
+        kept_and_resent(ApiError::Http {
+            status: 401,
+            body: "expired".into(),
+        });
+    }
+
+    #[test]
+    fn an_unreadable_answer_keeps_the_post() {
+        kept_and_resent(ApiError::Decode("cut short".into()));
+    }
+
+    #[test]
+    fn an_unreadable_answer_without_the_id_is_not_retried() {
+        let api = FakeApi::default();
+        let mut store = Store::open_in_memory().unwrap();
+        store.server_lacks_client_drop_id = true;
+        let row = enqueue(&mut store, &post("once"), 0).unwrap();
+        *api.fail_next_create.lock().unwrap() = Some(ApiError::Decode("cut short".into()));
+        let r = send(&api, &mut store, &row.client_id, 1).unwrap();
+        assert!(matches!(r, Sent::Refused { .. }), "{r:?}");
+        assert!(due(&store, "w", 60_000).unwrap().is_empty());
     }
 
     #[test]
