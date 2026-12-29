@@ -10,6 +10,9 @@
 //!   dropped frames as [`Inbound::ResyncRequired`]; both trigger a catch-up
 //!   and gap repair.
 //! - A `DROP_UPDATE_REF` is resolved by fetching the drop.
+//! - Before the first catch-up, and after a failed catch-up, a failed fetch
+//!   or a frame that cannot be read, the next drop without that field runs a
+//!   catch-up.
 
 use crate::api::{Api, DropRecord};
 use crate::outbox;
@@ -53,6 +56,9 @@ pub struct LiveSync<'a> {
     syncer: Syncer<'a>,
     pub wave: String,
     pub stats: LiveStats,
+    /// A drop may have been missed: no catch-up has completed yet, or
+    /// something failed since the last one.
+    behind: bool,
 }
 
 impl std::fmt::Debug for LiveSync<'_> {
@@ -71,14 +77,17 @@ impl<'a> LiveSync<'a> {
             syncer: Syncer::new(api),
             wave: wave.into(),
             stats: LiveStats::default(),
+            behind: true,
         }
     }
 
     /// Catches up and repairs every gap.
     pub fn resync(&mut self, store: &mut Store) -> Result<Effect, SyncError> {
+        self.behind = true;
         let mut r = self.syncer.catch_up(store, &self.wave)?;
         let g = self.syncer.repair_gaps(store, &self.wave)?;
         r.inserted += g.inserted;
+        self.behind = false;
         self.stats.resyncs += 1;
         Ok(Effect::Resynced {
             inserted: r.inserted,
@@ -110,6 +119,14 @@ impl<'a> LiveSync<'a> {
         };
         let prev = match prev {
             Some(p) => p,
+            None if d.serial_no > top && self.behind => {
+                // Something below it may be missing: keep the drop, and let
+                // the catch-up extend the known range.
+                store.merge(&self.wave, std::slice::from_ref(d))?;
+                outbox::reconcile(store, std::slice::from_ref(d))?;
+                self.resync(store)?;
+                return Ok(stored);
+            }
             // No prev_serial_no: contiguous while the socket stayed up.
             None if d.serial_no > top => Some(top),
             None => {
@@ -137,7 +154,13 @@ impl<'a> LiveSync<'a> {
             Inbound::DropRef {
                 wave_id, drop_id, ..
             } if *wave_id == self.wave => {
-                let d = self.api.drop_by_id(drop_id)?;
+                let d = match self.api.drop_by_id(drop_id) {
+                    Ok(d) => d,
+                    Err(e) => {
+                        self.behind = true;
+                        return Err(e.into());
+                    }
+                };
                 self.stats.refs_fetched += 1;
                 self.drop(store, &d, None)
             }
@@ -148,6 +171,16 @@ impl<'a> LiveSync<'a> {
                 })
             }
             Inbound::Reconnected | Inbound::ResyncRequired => self.resync(store),
+            // A drop frame that could not be decoded; its wave is unknown.
+            Inbound::Other(kind)
+                if matches!(
+                    kind.as_str(),
+                    "DROP_UPDATE" | "DROP_UPDATE_REF" | "unparseable"
+                ) =>
+            {
+                self.behind = true;
+                Ok(Effect::Other)
+            }
             _ => Ok(Effect::Other),
         }
     }
@@ -156,6 +189,7 @@ impl<'a> LiveSync<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::ApiError;
     use crate::sync::tests::FakeApi;
 
     fn frame(api: &FakeApi, wave: &str, serial: i64) -> Inbound {
@@ -234,5 +268,96 @@ mod tests {
         assert_eq!(live.stats.gaps_repaired, 1);
         assert!(missed.iter().all(|m| store.holds_serial("w", *m).unwrap()));
         assert_eq!(store.coverage("w").unwrap().len(), 1);
+    }
+
+    /// `lose` makes the client miss a posted drop. The next pushed drop,
+    /// without a previous serial, must bring the missed one in.
+    fn next_drop_fetches_what_was_missed(
+        lose: impl for<'a> Fn(&'a FakeApi, &mut LiveSync<'a>, &mut Store, i64),
+    ) {
+        let api = FakeApi::default();
+        api.add("w", 10);
+        let mut store = Store::open_in_memory().unwrap();
+        let mut live = LiveSync::new(&api, "w");
+        live.resync(&mut store).unwrap();
+        let missed = api.add("w", 1)[0];
+        lose(&api, &mut live, &mut store, missed);
+        assert!(!store.holds_serial("w", missed).unwrap());
+        let next = api.add("w", 1)[0];
+        let e = live.handle(&mut store, &frame(&api, "w", next)).unwrap();
+        assert!(matches!(e, Effect::Stored { new: true, .. }));
+        assert!(store.holds_serial("w", missed).unwrap(), "fetched");
+        assert_eq!(store.count("w").unwrap(), 12);
+        assert_eq!(store.coverage("w").unwrap().len(), 1);
+        // Caught up again: the next push needs no fetch.
+        let calls = *api.calls.lock().unwrap();
+        let after = api.add("w", 1)[0];
+        live.handle(&mut store, &frame(&api, "w", after)).unwrap();
+        assert_eq!(*api.calls.lock().unwrap(), calls);
+    }
+
+    #[test]
+    fn a_failed_catch_up_is_repeated() {
+        next_drop_fetches_what_was_missed(|api, live, store, _| {
+            *api.fail_next_drops.lock().unwrap() = Some(ApiError::Network("down".into()));
+            live.handle(store, &Inbound::Reconnected).unwrap_err();
+        });
+    }
+
+    #[test]
+    fn a_restart_does_not_hide_what_was_missed() {
+        next_drop_fetches_what_was_missed(|api, live, _, _| {
+            *live = LiveSync::new(api, "w");
+        });
+    }
+
+    #[test]
+    fn a_failed_reference_fetch_is_caught_up() {
+        next_drop_fetches_what_was_missed(|_, live, store, serial_no| {
+            // The fake API has no `drop_by_id`, so the fetch fails.
+            let ev = Inbound::DropRef {
+                wave_id: "w".into(),
+                drop_id: format!("w-{serial_no}"),
+                serial_no,
+                update_type: "DROP_UPDATE".into(),
+            };
+            live.handle(store, &ev).unwrap_err();
+        });
+    }
+
+    #[test]
+    fn an_unreadable_drop_frame_is_caught_up() {
+        for text in [
+            r#"{"type":"DROP_UPDATE","data":{}}"#,
+            r#"{"type":"DROP_UPDATE_REF","data":{}}"#,
+            r#"{"type":"DROP_UPD"#,
+        ] {
+            next_drop_fetches_what_was_missed(|_, live, store, _| {
+                for ev in crate::transport::decode_frame(text) {
+                    assert_eq!(live.handle(store, &ev).unwrap(), Effect::Other);
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn a_drop_pushed_while_the_catch_up_still_fails_leaves_no_false_coverage() {
+        let api = FakeApi::default();
+        api.add("w", 10);
+        let mut store = Store::open_in_memory().unwrap();
+        let mut live = LiveSync::new(&api, "w");
+        live.resync(&mut store).unwrap();
+        let before = store.coverage("w").unwrap();
+        let missed = api.add("w", 1)[0];
+        let next = api.add("w", 1)[0];
+        let ev = frame(&api, "w", next);
+        for ev in [&Inbound::ResyncRequired, &ev] {
+            *api.fail_next_drops.lock().unwrap() = Some(ApiError::Network("down".into()));
+            live.handle(&mut store, ev).unwrap_err();
+        }
+        assert!(store.holds_serial("w", next).unwrap(), "the drop is kept");
+        assert_eq!(store.coverage("w").unwrap(), before);
+        live.resync(&mut store).unwrap();
+        assert!(store.holds_serial("w", missed).unwrap());
     }
 }
