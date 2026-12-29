@@ -8,7 +8,8 @@
 //! - **tracks coverage**: how many sources delivered each item (k of n);
 //! - **keeps cursors** per (source, wave), and resumes from them;
 //! - **repairs gaps**: a `Gap` signal, a `Resync` or a resume without replay
-//!   becomes history pages until the store holds what was missed;
+//!   becomes history pages until the store holds what was missed; a request
+//!   that fails is repeated from the same place, with a growing delay;
 //! - **keeps the outbox**: a signed event is retried until a source accepts
 //!   it, with the core's retry policy (1 s doubling to 30 s, 5 attempts),
 //!   and a v1 event older than 10 minutes is handed back for re-signing,
@@ -59,10 +60,12 @@ pub enum Delivery {
         target: ItemRef,
     },
     /// A gap was signalled; `fetched` items closed it (0: it was not real).
+    /// Not reported when a request failed: a later `Resynced` follows.
     GapRepaired {
         wave: WaveRef,
         fetched: usize,
     },
+    /// A catch-up completed, at once or after failed attempts.
     Resynced {
         source: SourceId,
         fetched: usize,
@@ -141,6 +144,33 @@ fn fingerprint(e: &Envelope) -> u64 {
     h.finish()
 }
 
+/// History that could not be fetched yet: live items may already have moved
+/// the cursor and the store's top past it.
+struct Owed {
+    /// The request that failed.
+    page: Keyset,
+    attempts: u32,
+    next_at: Instant,
+}
+
+/// The page that starts earlier; `a` when the two cannot be compared.
+fn earlier(a: Keyset, b: Keyset) -> Keyset {
+    match (&a, &b) {
+        (Keyset::After(Position::Serial(x)), Keyset::After(Position::Serial(y))) if y < x => b,
+        (
+            Keyset::After(Position::Rseq {
+                log_epoch: e,
+                rseq: x,
+            }),
+            Keyset::After(Position::Rseq {
+                log_epoch: f,
+                rseq: y,
+            }),
+        ) if e == f && y < x => b,
+        _ => a,
+    }
+}
+
 /// Delivery above N transports.
 pub struct DeliveryManager<S: EventSink> {
     sources: Vec<Arc<dyn Transport>>,
@@ -156,6 +186,8 @@ pub struct DeliveryManager<S: EventSink> {
     /// Lowercase legacy drop id -> the event id it was published as.
     aliases: HashMap<String, client_events::EventId>,
     cursors: BTreeMap<(SourceId, WaveRef), Cursor>,
+    /// (source, lowercase wave) -> history still to be fetched.
+    owed: BTreeMap<(SourceId, WaveRef), Owed>,
     outbox: Vec<OutboxEntry>,
     limits: Limits,
     pub stats: ManagerStats,
@@ -198,6 +230,7 @@ impl<S: EventSink> DeliveryManager<S> {
             seen: HashMap::new(),
             aliases: HashMap::new(),
             cursors: BTreeMap::new(),
+            owed: BTreeMap::new(),
             outbox: Vec::new(),
             limits: Limits::default(),
             stats: ManagerStats::default(),
@@ -301,7 +334,11 @@ impl<S: EventSink> DeliveryManager<S> {
                     // open), so items written before the subscription are
                     // not missed.
                     if since.is_none() || !src.caps().replay {
-                        out.extend(self.catch_up(i, wave)?);
+                        let (got, failed) = self.catch_up(i, wave);
+                        if let Some(e) = failed {
+                            return Err(e);
+                        }
+                        out.extend(got);
                     }
                 }
                 Err(TransportError::Unsupported(_)) => return Ok(None),
@@ -350,10 +387,44 @@ impl<S: EventSink> DeliveryManager<S> {
                     out.extend(d);
                     // A standby has no cursor of its own: fill in from the store.
                     if self.sources[i].caps().history {
-                        out.extend(self.catch_up(i, &wave).unwrap_or_default());
+                        out.extend(self.catch_up(i, &wave).0);
                     }
                 }
             }
+        }
+        out.extend(self.fetch_owed());
+        out
+    }
+
+    /// Repeats the failed history requests that are due.
+    fn fetch_owed(&mut self) -> Vec<Delivery> {
+        let now = Instant::now();
+        let due: Vec<(SourceId, WaveRef)> = self
+            .owed
+            .iter()
+            .filter(|(_, o)| o.next_at <= now)
+            .map(|(k, _)| k.clone())
+            .collect();
+        let mut out = Vec::new();
+        for (source, wave) in due {
+            let Some(i) = self.index(&source) else {
+                continue;
+            };
+            if self.open(i) && self.carries(i, &wave) {
+                out.extend(self.resync(i, &wave));
+            }
+        }
+        out
+    }
+
+    /// Catches up, and reports `Resynced` once nothing is owed.
+    fn resync(&mut self, i: usize, wave: &str) -> Vec<Delivery> {
+        let (mut out, failed) = self.catch_up(i, wave);
+        if failed.is_none() {
+            out.push(Delivery::Resynced {
+                source: self.sources[i].id(),
+                fetched: out.len(),
+            });
         }
         out
     }
@@ -526,20 +597,7 @@ impl<S: EventSink> DeliveryManager<S> {
                 let Some(wave) = self.subs.get(&(i, sub)).cloned() else {
                     return Vec::new();
                 };
-                match self.catch_up(i, &wave) {
-                    Ok(mut v) => {
-                        let fetched = v.len();
-                        v.push(Delivery::Resynced {
-                            source: t.source,
-                            fetched,
-                        });
-                        v
-                    }
-                    Err(_) => vec![Delivery::Resynced {
-                        source: t.source,
-                        fetched: 0,
-                    }],
-                }
+                self.resync(i, &wave)
             }
             Signal::Deleted { wave, target } => {
                 self.sink.remove(&wave, &target);
@@ -577,33 +635,82 @@ impl<S: EventSink> DeliveryManager<S> {
         }
     }
 
-    /// Fetches everything after the resume point, page by page.
-    fn catch_up(&mut self, i: usize, wave: &str) -> Result<Vec<Delivery>, TransportError> {
-        let src = self.sources[i].clone();
-        let mut page = match self.resume_point(i, wave) {
-            Some(p) => Keyset::After(p),
-            None => Keyset::Latest,
+    /// Fetches everything after the resume point, or from the request that
+    /// failed before. What was stored is returned even when a page fails.
+    fn catch_up(&mut self, i: usize, wave: &str) -> (Vec<Delivery>, Option<TransportError>) {
+        let slot = (self.sources[i].id(), wave.to_ascii_lowercase());
+        let page = match (self.owed.get(&slot), self.resume_point(i, wave)) {
+            (Some(o), _) => o.page.clone(),
+            (None, Some(p)) => Keyset::After(p),
+            (None, None) => Keyset::Latest,
         };
+        let (out, failed) = self.pull(i, wave, page, None);
+        match failed {
+            Some((page, e)) => {
+                // This run began at the owed page, so the new one replaces it.
+                let attempts = self.owed.remove(&slot).map_or(0, |o| o.attempts);
+                self.owe(slot, page, attempts, &e);
+                (out, Some(e))
+            }
+            None => {
+                self.owed.remove(&slot);
+                (out, None)
+            }
+        }
+    }
+
+    /// Records a failed request, unless the source has no such history.
+    fn owe(&mut self, slot: (SourceId, WaveRef), page: Keyset, attempts: u32, e: &TransportError) {
+        if matches!(e, TransportError::Unsupported(_)) {
+            return;
+        }
+        let delay = (RETRY_BASE_MS << attempts.min(16)).min(RETRY_MAX_MS);
+        let page = match self.owed.remove(&slot) {
+            Some(o) => earlier(o.page, page),
+            None => page,
+        };
+        self.owed.insert(
+            slot,
+            Owed {
+                page,
+                attempts: attempts + 1,
+                next_at: Instant::now() + Duration::from_millis(delay),
+            },
+        );
+    }
+
+    /// Stores history page by page, up to the end or until the store holds
+    /// `until`. A failure comes back with the request that failed.
+    fn pull(
+        &mut self,
+        i: usize,
+        wave: &str,
+        mut page: Keyset,
+        until: Option<i64>,
+    ) -> (Vec<Delivery>, Option<(Keyset, TransportError)>) {
+        let src = self.sources[i].clone();
         let mut out = Vec::new();
         for _ in 0..1000 {
             let p = match src.history(&wave.to_string(), page.clone(), 200) {
+                Ok(p) => p,
                 // The store's position is in another source's terms (a legacy
                 // serial on a relay, say): start from this source's newest.
                 Err(TransportError::Unsupported(_)) if page != Keyset::Latest => {
                     page = Keyset::Latest;
                     continue;
                 }
-                r => r?,
+                Err(e) => return (out, Some((page, e))),
             };
             for item in p.items {
                 out.extend(self.store(item, &src.id(), None));
             }
+            let done = until.is_some_and(|s| self.sink.holds_legacy_serial(&wave.to_string(), s));
             match p.next {
-                Some(n @ Keyset::After(_)) => page = n,
+                Some(n @ Keyset::After(_)) if !done => page = n,
                 _ => break,
             }
         }
-        Ok(out)
+        (out, None)
     }
 
     fn repair(&mut self, i: usize, wave: &str, hint: &GapHint) -> Vec<Delivery> {
@@ -631,22 +738,12 @@ impl<S: EventSink> DeliveryManager<S> {
                 None,
             ),
         };
-        let src = self.sources[i].clone();
-        let mut out = Vec::new();
-        let mut page = Keyset::After(from);
-        for _ in 0..1000 {
-            let Ok(p) = src.history(&wave.to_string(), page, 200) else {
-                break;
-            };
-            for item in p.items {
-                out.extend(self.store(item, &src.id(), None));
-            }
-            let done =
-                must_hold.is_some_and(|s| self.sink.holds_legacy_serial(&wave.to_string(), s));
-            match p.next {
-                Some(n @ Keyset::After(_)) if !done => page = n,
-                _ => break,
-            }
+        let (mut out, failed) = self.pull(i, wave, Keyset::After(from), must_hold);
+        if let Some((page, e)) = failed {
+            let slot = (self.sources[i].id(), wave.to_ascii_lowercase());
+            let attempts = self.owed.get(&slot).map_or(0, |o| o.attempts);
+            self.owe(slot, page, attempts, &e);
+            return out;
         }
         let fetched = out
             .iter()

@@ -339,6 +339,110 @@ fn a_cursor_too_old_resyncs_through_history() {
     assert!(m.stats.resyncs >= 1);
 }
 
+/// A manager on one mock relay, with the device whose posts it accepts.
+fn one_relay() -> (
+    MockRelay,
+    Device,
+    client_transport::manager::DeliveryManager<MemorySink>,
+) {
+    let relay = MockRelay::new("a");
+    let device = Device::new();
+    let rights: Arc<dyn RightsSource> = Arc::new(StaticRights {
+        grants: vec![device.grant.clone()],
+    });
+    let m = client_transport::manager::DeliveryManager::new(
+        vec![Arc::new(relay.clone()) as Arc<dyn Transport>],
+        Some(rights),
+        MemorySink::default(),
+    );
+    (relay, device, m)
+}
+
+/// Polls until the sink holds `want` events, or five seconds pass.
+fn poll_until(
+    m: &mut client_transport::manager::DeliveryManager<MemorySink>,
+    want: usize,
+) -> usize {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && m.sink.event_count(WAVE) < want {
+        let _ = m.poll(Duration::from_millis(50));
+    }
+    m.sink.event_count(WAVE)
+}
+
+#[test]
+fn a_failed_resync_is_repeated_from_where_it_started() {
+    let (relay, device, mut m) = one_relay();
+    relay.set_replay_max(2);
+    m.follow(WAVE).unwrap();
+    relay.ingest(device.post("one"), Vec::new());
+    assert_eq!(poll_until(&mut m, 1), 1);
+    m.unfollow(WAVE);
+    for i in 0..5 {
+        relay.ingest(device.post(&format!("while away {i}")), Vec::new());
+    }
+    relay.fail_next_history(1);
+    m.follow(WAVE).unwrap();
+    // A live event above the missed ones moves the cursor past them.
+    relay.ingest(device.post("live"), Vec::new());
+    assert_eq!(poll_until(&mut m, 7), 7);
+}
+
+#[test]
+fn a_failed_gap_repair_is_repeated_from_where_it_started() {
+    let (relay, device, mut m) = one_relay();
+    m.follow(WAVE).unwrap();
+    relay.ingest(device.post("one"), Vec::new());
+    assert_eq!(poll_until(&mut m, 1), 1);
+    relay.lose_next(1);
+    relay.ingest(device.post("lost"), Vec::new());
+    relay.fail_next_history(1);
+    relay.ingest(device.post("after the gap"), Vec::new());
+    assert_eq!(poll_until(&mut m, 3), 3);
+}
+
+#[test]
+fn two_failed_repairs_are_repeated_from_the_earlier_one() {
+    let (relay, device, mut m) = one_relay();
+    m.follow(WAVE).unwrap();
+    relay.ingest(device.post("one"), Vec::new());
+    assert_eq!(poll_until(&mut m, 1), 1);
+    relay.fail_next_history(2);
+    for i in 0..2 {
+        relay.lose_next(1);
+        relay.ingest(device.post(&format!("lost {i}")), Vec::new());
+        relay.ingest(device.post(&format!("after gap {i}")), Vec::new());
+    }
+    assert_eq!(poll_until(&mut m, 5), 5);
+}
+
+#[test]
+fn a_repeated_catch_up_stops_once_it_succeeds() {
+    use client_transport::manager::Delivery;
+    let (relay, device, mut m) = one_relay();
+    relay.ingest(device.post("before opening"), Vec::new());
+    relay.fail_next_history(1);
+    let _ = m.follow(WAVE);
+    assert_eq!(poll_until(&mut m, 1), 1);
+    for _ in 0..5 {
+        let again = m.poll(Duration::from_millis(20));
+        assert!(
+            !again.iter().any(|d| matches!(d, Delivery::Resynced { .. })),
+            "{again:?}"
+        );
+    }
+}
+
+#[test]
+fn a_failed_first_catch_up_is_repeated() {
+    let (relay, device, mut m) = one_relay();
+    relay.ingest(device.post("before opening"), Vec::new());
+    relay.fail_next_history(1);
+    let _ = m.follow(WAVE);
+    relay.ingest(device.post("live"), Vec::new());
+    assert_eq!(poll_until(&mut m, 2), 2);
+}
+
 // ------------------------------------------------- a fake 6529.io for legacy
 
 #[derive(Default)]
@@ -605,4 +709,33 @@ fn legacy_refuses_a_second_live_wave_and_routes_typing() {
         Err(TransportError::Unsupported(_))
     ));
     drop(rx);
+}
+
+#[test]
+fn a_failed_reference_fetch_is_caught_up() {
+    let h = LegacyHarness::new();
+    let mut m = client_transport::manager::DeliveryManager::new(
+        vec![h.adapters[0].clone() as Arc<dyn Transport>],
+        None,
+        MemorySink::default(),
+    );
+    m.follow(WAVE).unwrap();
+    {
+        // The drop is listed, but the first fetch by id finds nothing.
+        let mut s = h.api.0.lock().unwrap();
+        let sockets = std::mem::take(&mut s.sockets);
+        let d = s.create("too large for a frame");
+        s.sockets = sockets;
+        s.sockets[0].lock().unwrap().push_back(Inbound::DropRef {
+            wave_id: WAVE.into(),
+            drop_id: "not-readable-yet".into(),
+            serial_no: d.serial_no,
+            update_type: "DROP_UPDATE".into(),
+        });
+    }
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline && m.sink.legacy_count(WAVE) < 1 {
+        let _ = m.poll(Duration::from_millis(50));
+    }
+    assert_eq!(m.sink.legacy_count(WAVE), 1);
 }

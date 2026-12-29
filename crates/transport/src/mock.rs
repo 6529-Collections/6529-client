@@ -40,6 +40,7 @@ struct RelayState {
     next_sub: SubId,
     lose_next: usize,
     fail_publishes: usize,
+    fail_history: usize,
     /// A cursor more than this many items behind gets `RESYNC`.
     replay_max: u64,
     publishes: u64,
@@ -127,6 +128,11 @@ impl MockRelay {
 
     pub fn fail_next_publishes(&self, n: usize) {
         self.lock().fail_publishes = n;
+    }
+
+    /// Fails the next `n` history requests.
+    pub fn fail_next_history(&self, n: usize) {
+        self.lock().fail_history = n;
     }
 
     pub fn set_replay_max(&self, n: u64) {
@@ -374,7 +380,11 @@ impl Transport for MockRelay {
         page: Keyset,
         limit: u16,
     ) -> Result<Page<Envelope>, TransportError> {
-        let s = self.lock();
+        let mut s = self.lock();
+        if s.fail_history > 0 {
+            s.fail_history -= 1;
+            return Err(TransportError::Network("injected failure".into()));
+        }
         let log: &[Stored] = s
             .logs
             .get(&wave.to_ascii_lowercase())
