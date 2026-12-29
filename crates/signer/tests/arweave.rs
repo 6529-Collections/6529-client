@@ -21,7 +21,9 @@ use client_signer::keystore::MemoryKeyStore;
 use client_signer::server::Signer;
 use client_signer::state::StateFile;
 use serde_json::json;
-use std::sync::Mutex;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
 
 /// A fresh throwaway JWK from Node's RSA key generator, in memory only.
 fn test_jwk() -> Option<String> {
@@ -321,4 +323,127 @@ fn publish_to_arlocal_mine_fetch_and_verify() {
     };
     let err = publish_arweave(&pattern(5000, 1), &[], ARLOCAL, &unfunded, &gw, false).unwrap_err();
     assert!(err.to_string().contains("POST /tx refused"), "{err}");
+}
+
+/// What the test node does with one `POST /tx`.
+#[derive(Clone, Copy)]
+enum OnPost {
+    /// Reads the transaction, then closes without an answer.
+    HangUp,
+    Answer(&'static str),
+}
+
+/// A local node that answers posts in the given order (the last one repeats)
+/// and records the id of each posted transaction. `mined` is what it says
+/// about a transaction's status.
+fn node(on_post: Vec<OnPost>, mined: bool) -> (ArweaveGateway, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let posted = Arc::new(Mutex::new(Vec::new()));
+    let seen = posted.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut request = String::new();
+            if reader.read_line(&mut request).is_err() || request.is_empty() {
+                continue;
+            }
+            let mut length = 0;
+            loop {
+                let mut h = String::new();
+                if reader.read_line(&mut h).is_err() || h.trim_end().is_empty() {
+                    break;
+                }
+                if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let (status, answer) = if request.starts_with("POST /tx ") {
+                let tx: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                let mut ids = seen.lock().unwrap();
+                ids.push(tx["id"].as_str().unwrap().to_string());
+                match on_post[(ids.len() - 1).min(on_post.len() - 1)] {
+                    OnPost::HangUp => continue,
+                    OnPost::Answer(status) => (status, String::new()),
+                }
+            } else if request.starts_with("GET /price/") {
+                ("200 OK", "1".to_string())
+            } else if request.starts_with("GET /tx_anchor") {
+                ("200 OK", client_codec::arweave::b64url_encode(&[3; 48]))
+            } else if mined && request.contains("/status ") {
+                ("200 OK", r#"{"number_of_confirmations":1}"#.to_string())
+            } else {
+                ("404 Not Found", String::new())
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                answer.len()
+            );
+        }
+    });
+    (ArweaveGateway::new(&base).unwrap(), posted)
+}
+
+fn in_process(jwk: &str) -> InProcess {
+    let (signer, owner) = signer_with(jwk);
+    InProcess {
+        signer: Mutex::new(signer),
+        owner,
+    }
+}
+
+#[test]
+fn a_lost_answer_is_settled_with_the_same_transaction() {
+    let Some(jwk) = test_jwk() else { return };
+    let signer = in_process(&jwk);
+    for (first, second, mined) in [
+        (OnPost::HangUp, OnPost::Answer("200 OK"), false),
+        (
+            OnPost::HangUp,
+            OnPost::Answer("208 Already Reported"),
+            false,
+        ),
+        // Refused the second time because the first one is in a block.
+        (OnPost::HangUp, OnPost::Answer("400 Bad Request"), true),
+        (OnPost::HangUp, OnPost::HangUp, true),
+        // The gateway gave up waiting for its node.
+        (
+            OnPost::Answer("504 Gateway Timeout"),
+            OnPost::Answer("208 Already Reported"),
+            false,
+        ),
+    ] {
+        let (gw, posted) = node(vec![first, second], mined);
+        let p = publish_arweave(b"data", &[], ARLOCAL, &signer, &gw, false).unwrap();
+        let id = p.id.to_string();
+        assert_eq!(*posted.lock().unwrap(), [id.clone(), id]);
+    }
+}
+
+#[test]
+fn an_unsettled_post_names_the_transaction() {
+    let Some(jwk) = test_jwk() else { return };
+    let signer = in_process(&jwk);
+    for second in [OnPost::HangUp, OnPost::Answer("400 Bad Request")] {
+        let (gw, posted) = node(vec![OnPost::HangUp, second], false);
+        let err = publish_arweave(b"data", &[], ARLOCAL, &signer, &gw, false).unwrap_err();
+        let posted = posted.lock().unwrap();
+        assert_eq!(posted.len(), 2, "{err}");
+        assert_eq!(posted[0], posted[1]);
+        assert!(err.to_string().contains(&posted[0]), "{err}");
+    }
+}
+
+#[test]
+fn a_refused_post_is_not_repeated() {
+    let Some(jwk) = test_jwk() else { return };
+    let signer = in_process(&jwk);
+    let (gw, posted) = node(vec![OnPost::Answer("400 Bad Request")], false);
+    let err = publish_arweave(b"data", &[], ARLOCAL, &signer, &gw, false).unwrap_err();
+    assert!(err.to_string().contains("POST /tx refused"), "{err}");
+    assert_eq!(posted.lock().unwrap().len(), 1);
 }
