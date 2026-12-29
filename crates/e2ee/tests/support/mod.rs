@@ -83,6 +83,16 @@ pub struct State {
     pub attachments: bool,
     /// Message sends fail as if the network were down.
     pub sends_offline: bool,
+    /// Log reads fail as if the network were down.
+    pub log_offline: bool,
+    /// The next lost send answer takes the connection with it.
+    pub drop_after_loss: bool,
+    /// Devices whose lookup fails as if the network were down.
+    pub lookups_offline: std::collections::HashSet<String>,
+    /// Answers for the next sends that reach the service: true refuses.
+    pub refuse_sends: std::collections::VecDeque<bool>,
+    /// How many sends actually came back `offline`.
+    pub offline_hits: usize,
     /// Encrypted attachments by blob id.
     pub blobs: HashMap<String, FakeBlob>,
 }
@@ -475,6 +485,10 @@ impl E2eeApi for FakeApi {
 
     fn get_device(&self, device_key: &str) -> ApiResult<ApiDevice> {
         self.log("GET", "e2ee/devices/:key");
+        let key = device_key.to_ascii_lowercase();
+        if self.ds.state.lock().unwrap().lookups_offline.contains(&key) {
+            return Err(ApiError::new(0, None, "offline"));
+        }
         self.ds
             .state
             .lock()
@@ -723,6 +737,9 @@ impl E2eeApi for FakeApi {
 
     fn get_log(&self, group: &str, device_key: &str, after: u64, limit: u32) -> ApiResult<LogPage> {
         self.log("GET", "e2ee/groups/:g/log");
+        if self.ds.state.lock().unwrap().log_offline {
+            return Err(ApiError::new(0, None, "offline"));
+        }
         self.own_device(&self.ds.state.lock().unwrap(), device_key)?;
         let mut page: LogPage = parse(self.group(GroupCall::Log(
             group.into(),
@@ -750,8 +767,16 @@ impl E2eeApi for FakeApi {
         body: &SendMessageRequest,
     ) -> ApiResult<SendMessageResponse> {
         self.log("POST", "e2ee/groups/:g/messages");
-        if self.ds.state.lock().unwrap().sends_offline {
-            return Err(ApiError::new(0, None, "offline"));
+        self.armed("e2ee/groups/:g/messages")?;
+        {
+            let mut s = self.ds.state.lock().unwrap();
+            if s.sends_offline {
+                s.offline_hits += 1;
+                return Err(ApiError::new(0, None, "offline"));
+            }
+        }
+        if self.ds.state.lock().unwrap().refuse_sends.pop_front() == Some(true) {
+            return Err(err(400, "E2EE_BAD_REQUEST"));
         }
         self.own_device(&self.ds.state.lock().unwrap(), &body.sender_device_key)?;
         let out = parse(self.group(GroupCall::Send(group.into(), body.clone()))?)?;
@@ -763,6 +788,11 @@ impl E2eeApi for FakeApi {
             .lose_once
             .remove("e2ee/groups/:g/messages")
         {
+            let mut s = self.ds.state.lock().unwrap();
+            if std::mem::take(&mut s.drop_after_loss) {
+                s.log_offline = true;
+                s.sends_offline = true;
+            }
             return Err(ApiError::new(0, None, "answer lost"));
         }
         Ok(out)

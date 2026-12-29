@@ -434,7 +434,24 @@ impl Engine {
             ..Batch::default()
         };
         for rt in groups.iter() {
-            batch.groups.push(rt.record.clone());
+            // A confirmed deletion cannot be refused later. Retain ordering
+            // metadata for late log pages, but never persist a rollback copy
+            // of the deleted content while waiting for the log to catch up.
+            let mut record = rt.record.clone();
+            for payload in record.sent_changes.values() {
+                if let crate::payload::PayloadBody::Del { target } = &payload.body
+                    && let Some(m) = record.settled.get_mut(target)
+                {
+                    m.text.clear();
+                    m.mentions.clear();
+                    m.attachments.clear();
+                    m.latest_edit = None;
+                    m.body = None;
+                    m.sig = None;
+                    m.imported = None;
+                }
+            }
+            batch.groups.push(record);
             batch.delete_outbox.extend(rt.outbox_done.iter().cloned());
             for id in &rt.dirty {
                 if let Some(m) = rt.messages.get(id) {
@@ -500,6 +517,8 @@ impl Engine {
             rt.messages.clear();
             rt.dirty.clear();
             rt.deleted.clear();
+            // Its confirmation was undone too: the queued message stays.
+            rt.outbox_done.clear();
             rt.outbox = outbox
                 .iter()
                 .filter(|o| o.g == rt.record.g)

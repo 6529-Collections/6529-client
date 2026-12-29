@@ -33,6 +33,8 @@ pub struct Signer {
     sanctions: Option<List>,
     /// Unix ms of the loaded release's `published_at`.
     sanctions_published_ms: Option<i64>,
+    /// The held release could not be written to the state file yet.
+    sanctions_unsaved: bool,
     clock: Clock,
     /// The Arweave key for this run, if any (never from the keystore yet).
     arweave: Option<ArweaveKey>,
@@ -81,6 +83,7 @@ impl Signer {
             trust_root,
             sanctions: None,
             sanctions_published_ms: None,
+            sanctions_unsaved: false,
             clock,
             arweave: None,
         };
@@ -374,15 +377,21 @@ impl Signer {
                 let (sequence, expired) = (v.sequence, v.expired);
                 self.sanctions_published_ms = parse_iso_utc_ms(&v.published_at);
                 self.sanctions = Some(v.list);
-                if reload {
+                if reload && !self.sanctions_unsaved {
                     return Response::SanctionsLoaded { sequence, expired };
                 }
-                self.state.state.sanctions = Some(SanctionsRecord {
-                    sequence,
-                    release,
-                    payload,
-                });
-                if let Err(e) = self.state.save() {
+                if !reload {
+                    self.state.state.sanctions = Some(SanctionsRecord {
+                        sequence,
+                        release,
+                        payload,
+                    });
+                }
+                // A newer list stays in force even if it cannot be saved. A
+                // retry must save it before it is reported as loaded.
+                let saved = self.state.save();
+                self.sanctions_unsaved = saved.is_err();
+                if let Err(e) = saved {
                     return simple(
                         Refusal::Keystore,
                         &format!("could not keep the release: {e}"),
