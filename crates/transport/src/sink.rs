@@ -5,7 +5,7 @@
 use crate::model::*;
 use crate::ports::{EventSink, SyncIndex};
 use client_core::api::DropRecord;
-use client_core::store::Store;
+use client_core::store::{Store, StoreError};
 use client_events::EventId;
 use client_events::verify::SignedEvent;
 use std::collections::{BTreeMap, BTreeSet};
@@ -55,8 +55,8 @@ impl SyncIndex for MemorySink {
 }
 
 impl EventSink for MemorySink {
-    fn put(&mut self, item: &Envelope) -> bool {
-        match item {
+    fn put(&mut self, item: &Envelope) -> Result<bool, StoreError> {
+        Ok(match item {
             Envelope::Legacy(d) => self
                 .legacy
                 .entry(d.wave_id.to_ascii_lowercase())
@@ -65,7 +65,7 @@ impl EventSink for MemorySink {
                 .is_none(),
             Envelope::Event { event, .. } => {
                 let Some(id) = client_codec::hex::decode_fixed::<32>(&event.id) else {
-                    return false;
+                    return Ok(false);
                 };
                 self.events
                     .entry(event.wave.to_ascii_lowercase())
@@ -73,16 +73,17 @@ impl EventSink for MemorySink {
                     .insert((event.claimed_time, id), (**event).clone())
                     .is_none()
             }
-        }
+        })
     }
 
-    fn remove(&mut self, wave: &WaveRef, target: &ItemRef) {
+    fn remove(&mut self, wave: &WaveRef, target: &ItemRef) -> Result<(), StoreError> {
         if let (ItemRef::LegacyDrop(id), Some(m)) =
             (target, self.legacy.get_mut(&wave.to_ascii_lowercase()))
         {
             m.retain(|_, d| !d.id.eq_ignore_ascii_case(id));
         }
         self.removed.insert(target.clone());
+        Ok(())
     }
 
     fn holds_legacy_serial(&self, wave: &WaveRef, serial: i64) -> bool {
@@ -115,20 +116,21 @@ impl SyncIndex for StoreSink<'_> {
 }
 
 impl EventSink for StoreSink<'_> {
-    fn put(&mut self, item: &Envelope) -> bool {
+    fn put(&mut self, item: &Envelope) -> Result<bool, StoreError> {
         match item {
             Envelope::Legacy(d) => self
                 .store
                 .merge(&d.wave_id, std::slice::from_ref(d))
-                .is_ok_and(|s| s.inserted > 0),
-            Envelope::Event { .. } => false,
+                .map(|s| s.inserted > 0),
+            Envelope::Event { .. } => Ok(false),
         }
     }
 
-    fn remove(&mut self, wave: &WaveRef, target: &ItemRef) {
+    fn remove(&mut self, wave: &WaveRef, target: &ItemRef) -> Result<(), StoreError> {
         if let ItemRef::LegacyDrop(id) = target {
-            let _ = self.store.remove(wave, std::slice::from_ref(id));
+            self.store.remove(wave, std::slice::from_ref(id))?;
         }
+        Ok(())
     }
 
     fn holds_legacy_serial(&self, wave: &WaveRef, serial: i64) -> bool {

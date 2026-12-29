@@ -10,13 +10,15 @@
 
 use client_codec::{cjson, eth, event, grant, hex};
 use client_core::api::{Api, ApiError, DropRecord, Nonce, Page as ApiPage, Session};
+use client_core::store::StoreError;
 use client_core::transport::{Inbound, Transport as FrameSource};
 use client_events::verify::{GrantProof, SignedEvent};
 use client_transport::conformance::{self, Harness, Outcome};
 use client_transport::legacy::{LegacyAdapter, LegacyRest, LegacySocket};
+use client_transport::manager::{Delivery, DeliveryManager};
 use client_transport::mock::MockRelay;
 use client_transport::model::*;
-use client_transport::ports::{RightsSource, StaticRights, Transport};
+use client_transport::ports::{EventSink, RightsSource, StaticRights, SyncIndex, Transport};
 use client_transport::sink::MemorySink;
 use ed25519_dalek::{Signer, SigningKey};
 use std::collections::VecDeque;
@@ -441,6 +443,154 @@ fn a_failed_first_catch_up_is_repeated() {
     let _ = m.follow(WAVE);
     relay.ingest(device.post("live"), Vec::new());
     assert_eq!(poll_until(&mut m, 2), 2);
+}
+
+/// A sink whose next `fail` writes fail, as when the disk is full.
+#[derive(Default)]
+struct FailingSink {
+    inner: MemorySink,
+    fail: usize,
+}
+
+impl FailingSink {
+    fn write(&mut self) -> Result<(), StoreError> {
+        if self.fail > 0 {
+            self.fail -= 1;
+            return Err(StoreError("disk full".into()));
+        }
+        Ok(())
+    }
+}
+
+impl SyncIndex for FailingSink {
+    fn events_in(&self, wave: &WaveRef, w: TimeWindow) -> Vec<(u64, client_events::EventId)> {
+        self.inner.events_in(wave, w)
+    }
+    fn legacy_top(&self, wave: &WaveRef) -> Option<i64> {
+        self.inner.legacy_top(wave)
+    }
+}
+
+impl EventSink for FailingSink {
+    fn put(&mut self, item: &Envelope) -> Result<bool, StoreError> {
+        self.write()?;
+        self.inner.put(item)
+    }
+    fn remove(&mut self, wave: &WaveRef, target: &ItemRef) -> Result<(), StoreError> {
+        self.write()?;
+        self.inner.remove(wave, target)
+    }
+    fn holds_legacy_serial(&self, wave: &WaveRef, serial: i64) -> bool {
+        self.inner.holds_legacy_serial(wave, serial)
+    }
+}
+
+fn failing(sources: Vec<Arc<dyn Transport>>, device: &Device) -> DeliveryManager<FailingSink> {
+    let rights: Arc<dyn RightsSource> = Arc::new(StaticRights {
+        grants: vec![device.grant.clone()],
+    });
+    let mut m = DeliveryManager::new(sources, Some(rights), FailingSink::default());
+    m.follow(WAVE).unwrap();
+    m
+}
+
+/// Polls for `d`, returning everything delivered.
+fn poll_for(m: &mut DeliveryManager<FailingSink>, d: Duration) -> Vec<Delivery> {
+    let end = Instant::now() + d;
+    let mut out = Vec::new();
+    while Instant::now() < end {
+        out.extend(m.poll(Duration::from_millis(50)));
+    }
+    out
+}
+
+fn count(out: &[Delivery], f: impl Fn(&Delivery) -> bool) -> usize {
+    out.iter().filter(|d| f(d)).count()
+}
+
+#[test]
+fn a_copy_from_a_second_source_is_stored_after_a_failed_write() {
+    let relays = [MockRelay::new("a"), MockRelay::new("b")];
+    let device = Device::new();
+    let sources = relays
+        .iter()
+        .map(|r| Arc::new(r.clone()) as Arc<dyn Transport>)
+        .collect();
+    let mut m = failing(sources, &device);
+    m.sink.fail = 1;
+    let e = device.post("kept");
+    for r in &relays {
+        r.ingest(e.clone(), Vec::new());
+    }
+    // Shorter than the first retry delay: the second copy is what saves it.
+    let mut out = poll_for(&mut m, Duration::from_millis(500));
+    assert_eq!(m.sink.inner.event_count(WAVE), 1);
+    // The kept copy is dropped, not written again.
+    out.extend(poll_for(&mut m, Duration::from_millis(1000)));
+    assert_eq!(count(&out, |d| matches!(d, Delivery::New { .. })), 1);
+    assert_eq!(count(&out, |d| matches!(d, Delivery::Duplicate { .. })), 0);
+}
+
+#[test]
+fn a_failed_write_is_tried_again() {
+    let relay = MockRelay::new("a");
+    let device = Device::new();
+    let mut m = failing(vec![Arc::new(relay.clone())], &device);
+    m.sink.fail = 2;
+    relay.ingest(device.post("kept"), Vec::new());
+    let out = poll_for(&mut m, Duration::from_millis(500));
+    assert_eq!(count(&out, |d| matches!(d, Delivery::Unsaved { .. })), 1);
+    assert_eq!(count(&out, |d| matches!(d, Delivery::New { .. })), 0);
+    // The second try fails too, without a second report; the third works.
+    let out = poll_for(&mut m, Duration::from_millis(3500));
+    assert_eq!(count(&out, |d| matches!(d, Delivery::Unsaved { .. })), 0);
+    assert_eq!(count(&out, |d| matches!(d, Delivery::New { .. })), 1);
+    assert_eq!(m.sink.inner.event_count(WAVE), 1);
+}
+
+#[test]
+fn failed_updates_and_deletions_are_tried_again() {
+    let h = LegacyHarness::new();
+    let device = Device::new();
+    let mut m = failing(vec![h.adapters[0].clone()], &device);
+    let d = h.api.0.lock().unwrap().create("first");
+    let _ = poll_for(&mut m, Duration::from_millis(300));
+    assert_eq!(m.sink.inner.legacy_count(WAVE), 1);
+    let push = |f: Inbound| {
+        h.api.0.lock().unwrap().sockets[0]
+            .lock()
+            .unwrap()
+            .push_back(f)
+    };
+
+    m.sink.fail = 1;
+    let mut rated = d.clone();
+    rated.json = rated.json.replace("first", "rated");
+    push(Inbound::Drop {
+        wave_id: WAVE.into(),
+        drop: Box::new(rated.clone()),
+        prev_serial: None,
+    });
+    let out = poll_for(&mut m, Duration::from_millis(1500));
+    assert_eq!(count(&out, |d| matches!(d, Delivery::Updated { .. })), 1);
+    assert_eq!(m.sink.inner.legacy[WAVE][&d.serial_no].json, rated.json);
+
+    // A deletion that fails is applied later, and drops an unsaved copy.
+    m.sink.fail = 2;
+    let e = h
+        .api
+        .0
+        .lock()
+        .unwrap()
+        .create("deleted before it was saved");
+    push(Inbound::Deleted {
+        wave_id: WAVE.into(),
+        drop_id: e.id.clone(),
+    });
+    let out = poll_for(&mut m, Duration::from_millis(1500));
+    assert_eq!(count(&out, |d| matches!(d, Delivery::Removed { .. })), 1);
+    assert_eq!(count(&out, |d| matches!(d, Delivery::New { .. })), 0);
+    assert_eq!(m.sink.inner.legacy_count(WAVE), 1);
 }
 
 // ------------------------------------------------- a fake 6529.io for legacy

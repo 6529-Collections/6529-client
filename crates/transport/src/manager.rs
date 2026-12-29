@@ -19,6 +19,7 @@
 
 use crate::model::*;
 use crate::ports::{EventSink, RightsSource, Transport};
+use client_core::store::StoreError;
 use client_events::verify::{Limits, SignedEvent, check_event};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -58,6 +59,13 @@ pub enum Delivery {
     Removed {
         wave: WaveRef,
         target: ItemRef,
+    },
+    /// The store could not save an item or a deletion. It is kept in memory
+    /// and written again; `New`, `Updated`, `Repaired` or `Removed` follows
+    /// once that works. Reported on the first failure only.
+    Unsaved {
+        source: SourceId,
+        error: String,
     },
     /// A gap was signalled; `fetched` items closed it (0: it was not real).
     /// Not reported when a request failed: a later `Resynced` follows.
@@ -171,6 +179,20 @@ fn earlier(a: Keyset, b: Keyset) -> Keyset {
     }
 }
 
+/// A write the store refused, kept for another try.
+enum Unsaved {
+    Item {
+        item: Envelope,
+        source: SourceId,
+        received: Option<Instant>,
+    },
+    Removal {
+        wave: WaveRef,
+        target: ItemRef,
+        source: SourceId,
+    },
+}
+
 /// Delivery above N transports.
 pub struct DeliveryManager<S: EventSink> {
     sources: Vec<Arc<dyn Transport>>,
@@ -189,6 +211,10 @@ pub struct DeliveryManager<S: EventSink> {
     /// (source, lowercase wave) -> history still to be fetched.
     owed: BTreeMap<(SourceId, WaveRef), Owed>,
     outbox: Vec<OutboxEntry>,
+    /// Failed writes, oldest first.
+    unsaved: Vec<Unsaved>,
+    unsaved_attempts: u32,
+    unsaved_next_at: Instant,
     limits: Limits,
     pub stats: ManagerStats,
 }
@@ -232,6 +258,9 @@ impl<S: EventSink> DeliveryManager<S> {
             cursors: BTreeMap::new(),
             owed: BTreeMap::new(),
             outbox: Vec::new(),
+            unsaved: Vec::new(),
+            unsaved_attempts: 0,
+            unsaved_next_at: Instant::now(),
             limits: Limits::default(),
             stats: ManagerStats::default(),
         }
@@ -447,7 +476,8 @@ impl<S: EventSink> DeliveryManager<S> {
     /// Handles signals for up to `timeout`, returning what each did. Returns
     /// after the first batch of signals arrives, or at the timeout.
     pub fn poll(&mut self, timeout: Duration) -> Vec<Delivery> {
-        let mut out = self.maintain();
+        let mut out = self.save_again();
+        out.extend(self.maintain());
         let first = match self.rx.recv_timeout(timeout) {
             Ok(t) => t,
             Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => return out,
@@ -457,6 +487,76 @@ impl<S: EventSink> DeliveryManager<S> {
             out.extend(self.handle(t));
         }
         out
+    }
+
+    /// Keeps a failed write and reports it.
+    fn keep(&mut self, w: Unsaved, e: &StoreError) -> Delivery {
+        if self.unsaved.is_empty() {
+            self.unsaved_attempts = 0;
+            self.unsaved_next_at = Instant::now() + Duration::from_millis(RETRY_BASE_MS);
+        }
+        let (Unsaved::Item { source, .. } | Unsaved::Removal { source, .. }) = &w;
+        let source = source.clone();
+        // One entry per item: the latest copy replaces an earlier one.
+        if let Unsaved::Item { item, .. } = &w {
+            let key = item.key();
+            self.unsaved
+                .retain(|u| !matches!(u, Unsaved::Item { item, .. } if item.key() == key));
+        }
+        self.unsaved.push(w);
+        Delivery::Unsaved {
+            source,
+            error: e.to_string(),
+        }
+    }
+
+    /// Writes the kept items again when they are due.
+    fn save_again(&mut self) -> Vec<Delivery> {
+        if self.unsaved.is_empty() || Instant::now() < self.unsaved_next_at {
+            return Vec::new();
+        }
+        let attempts = self.unsaved_attempts + 1;
+        let mut out = Vec::new();
+        for w in std::mem::take(&mut self.unsaved) {
+            out.extend(match w {
+                Unsaved::Item {
+                    item,
+                    source,
+                    received,
+                } => self.store(item, &source, received),
+                Unsaved::Removal {
+                    wave,
+                    target,
+                    source,
+                } => Some(self.remove(wave, target, source)),
+            });
+        }
+        out.retain(|d| !matches!(d, Delivery::Unsaved { .. }));
+        self.unsaved_attempts = attempts;
+        let delay = (RETRY_BASE_MS << attempts.min(16)).min(RETRY_MAX_MS);
+        self.unsaved_next_at = Instant::now() + Duration::from_millis(delay);
+        out
+    }
+
+    fn remove(&mut self, wave: WaveRef, target: ItemRef, source: SourceId) -> Delivery {
+        // A deleted drop must not be written by a later try.
+        if let ItemRef::LegacyDrop(id) = &target {
+            self.unsaved.retain(|u| {
+                !matches!(u, Unsaved::Item { item: Envelope::Legacy(d), .. }
+                    if d.id.eq_ignore_ascii_case(id))
+            });
+        }
+        match self.sink.remove(&wave, &target) {
+            Ok(()) => Delivery::Removed { wave, target },
+            Err(e) => self.keep(
+                Unsaved::Removal {
+                    wave,
+                    target,
+                    source,
+                },
+                &e,
+            ),
+        }
     }
 
     fn store(
@@ -504,13 +604,30 @@ impl<S: EventSink> DeliveryManager<S> {
                 }
             }
         }
+        let changed = known.as_ref().is_none_or(|k| {
+            matches!(e, Envelope::Legacy(_))
+                && self.seen.get(k).is_some_and(|s| s.fingerprint != fp)
+        });
+        if changed {
+            // An item counts as seen only once it is saved.
+            if let Err(err) = self.sink.put(&e) {
+                let w = Unsaved::Item {
+                    item: e,
+                    source: source.clone(),
+                    received,
+                };
+                return Some(self.keep(w, &err));
+            }
+            self.unsaved.retain(
+                |u| !matches!(u, Unsaved::Item { item, .. } if item.key().as_ref() == Some(&key)),
+            );
+        }
         match known {
             Some(k) => {
                 let seen = self.seen.entry(k.clone()).or_default();
                 seen.sources.insert(source.clone());
-                if seen.fingerprint != fp && matches!(e, Envelope::Legacy(_)) {
+                if changed {
                     seen.fingerprint = fp;
-                    self.sink.put(&e);
                     self.stats.updated += 1;
                     Some(Delivery::Updated {
                         key: k,
@@ -530,7 +647,6 @@ impl<S: EventSink> DeliveryManager<S> {
                     s.sources.insert(source.clone());
                     s.fingerprint = fp;
                 }
-                self.sink.put(&e);
                 match received {
                     Some(received) => {
                         self.stats.new += 1;
@@ -600,8 +716,7 @@ impl<S: EventSink> DeliveryManager<S> {
                 self.resync(i, &wave)
             }
             Signal::Deleted { wave, target } => {
-                self.sink.remove(&wave, &target);
-                vec![Delivery::Removed { wave, target }]
+                vec![self.remove(wave, target, t.source)]
             }
             other => vec![Delivery::Passed(other)],
         }
