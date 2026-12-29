@@ -97,7 +97,7 @@ sequenceDiagram
 
 The [codec](../crates/codec/src/lib.rs) defines how bytes represent a request. The [signer decoder](../crates/signer/src/decode.rs) interprets the request against policy and prepares a summary or refusal. The [session protocol](../crates/codec/src/ipc.rs) carries requests and responses over the signer's standard streams. That session is separate from the [HTTP connection](serve.md) used for Desktop health checks.
 
-Windows uses Credential Manager, macOS uses the login Keychain and Linux uses a Secret Service on the session bus. If the required service is unavailable, report that failure to the user. Tests can use an in-memory key store. Keep development identities separate from personal wallets.
+Windows uses Credential Manager, macOS uses the login Keychain and Linux uses a Secret Service on the session bus. If the required service is unavailable, report that failure to the user. On Linux, a key in a locked keyring is also a failure: the signer stops and does not create a new key in its place. Tests can use an in-memory key store. Keep development identities separate from personal wallets.
 
 For review, pair a successful request with one that changes the account, device or requested authority. Compare the [decoding cases](../crates/signer/tests/decode_and_refuse.rs) with the [session tests](../crates/signer/tests/session.rs). A valid encoding alone cannot authorize a request.
 

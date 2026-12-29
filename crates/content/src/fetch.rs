@@ -361,11 +361,12 @@ impl Fetcher {
         };
         if let Some(data) = inline {
             let fetch_ms = ms(t);
-            let t = Instant::now();
-            return match verify_data(&h, data) {
-                Ok(v) => Ok((v, "arweave", fetch_ms, ms(t))),
-                Err(e) => Err(format!("{hgw} inline data: {e}")),
-            };
+            let v = Instant::now();
+            match verify_data(&h, data) {
+                Ok(b) => return Ok((b, "arweave", fetch_ms, ms(v))),
+                // The header is verified, so the data can come from elsewhere.
+                Err(e) => errors.push(format!("{hgw} inline data: {e}")),
+            }
         }
         // `/raw/{id}` on ar.io gateways; `/{id}` elsewhere (arlocal, nodes).
         for url in self

@@ -31,3 +31,11 @@ pub(crate) fn hex_key(s: &str) -> Option<[u8; 32]> {
 
 /// The signer's version, reported in its ready message.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Tests that start a program and tests that reopen a locked state file take
+/// turns: a new child process holds a copy of every open lock until it execs.
+#[cfg(test)]
+pub(crate) fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}

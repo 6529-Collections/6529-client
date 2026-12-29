@@ -68,16 +68,18 @@ Compare the reported revision and package version with the [Desktop pin](https:/
 
 ## Diagnose a failure
 
-Refusals from the request gate and route handler have empty bodies. The gate checks the host and browser headers before it checks authorization.
+Refusals from the HTTP parser, request gate and route handler have empty bodies. The gate checks the host and browser headers before it checks authorization.
 
 | Observation | What to check |
 | --- | --- |
 | Child exits before readiness | Check the selected profile, directory permissions, listen address and whether another process holds `serve.lock`. |
+| `400` | Check that the request is well formed, has no body and fits the size limits below. |
+| `505` | Use HTTP/1.1. |
 | `403` | Compare the host and port with this child's ready record. Check whether the HTTP client added browser headers. |
 | `401` | Check whether the parent is using the credential from a previous process. Keep the value out of diagnostics. |
 | `404` | Check the versioned path after authentication. |
 | `405` | Use GET for a known route. |
-| A new request sees a closed connection | Open a fresh connection for each request. |
+| A new request sees a closed connection | Open a fresh connection for each request. If the host already has 16 connections open, the server closes each new connection without a response. |
 | Child keeps running after input closes | Check that the lifeline variable was set at launch and that no writer still holds the pipe open. |
 
 The [HTTP parser](../crates/serve/src/http.rs) limits the entire request head to 8 KiB, with at most 32 fields and a request target of at most 256 bytes. The server defaults to 16 simultaneous connections. Reading the head and writing the response each have a five-second limit.

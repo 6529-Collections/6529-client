@@ -30,6 +30,8 @@ struct Group {
     roster: BTreeMap<String, RosterDevice>,
     history: HashMap<String, Vec<Period>>,
     commits: BTreeSet<u64>,
+    /// Seqs deleted by the service's retention.
+    pruned: BTreeSet<u64>,
 }
 
 impl Group {
@@ -76,10 +78,11 @@ impl Group {
     }
 
     fn visible(&self, key: &str, item: &LogItem) -> bool {
-        self.history.get(key).is_some_and(|ps| {
-            ps.iter()
-                .any(|p| item.epoch >= p.joined && p.removed.is_none_or(|r| item.epoch < r))
-        })
+        !self.pruned.contains(&item.seq)
+            && self.history.get(key).is_some_and(|ps| {
+                ps.iter()
+                    .any(|p| item.epoch >= p.joined && p.removed.is_none_or(|r| item.epoch < r))
+            })
     }
 }
 
@@ -367,6 +370,7 @@ impl GroupService for Groups {
                     roster: BTreeMap::new(),
                     history: HashMap::new(),
                     commits: BTreeSet::new(),
+                    pruned: BTreeSet::new(),
                 };
                 group.add(&creator, &profile, 0);
                 let v = to_value(&group.view(true));
@@ -542,5 +546,21 @@ impl GroupService for Groups {
                 to_value(&list)
             }
         }
+    }
+}
+
+impl Groups {
+    /// Retention deletes the n-th message from the end (0: the last).
+    pub fn prune_nth_last(&mut self, g: &str, kind: LogItemType, n: usize) {
+        let group = self.groups.get_mut(g).unwrap();
+        let seq = group
+            .items
+            .iter()
+            .rev()
+            .filter(|i| i.kind_of == kind)
+            .nth(n)
+            .unwrap()
+            .seq;
+        group.pruned.insert(seq);
     }
 }

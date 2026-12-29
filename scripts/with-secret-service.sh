@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs a command with a Linux Secret Service, so the keystore tests use a
-# real one (CI's Linux test job and scripts/ci-local.sh call it):
+# real one (CI's Linux test job calls it):
 #
 #   scripts/with-secret-service.sh cargo test --workspace --all-features --locked
 #

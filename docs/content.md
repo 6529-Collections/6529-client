@@ -44,7 +44,7 @@ The [Arweave verifier](../crates/content/src/arweave.rs) covers supported format
 
 ## Publishing and retention
 
-The [publisher](../crates/content/src/publish.rs) builds the IPFS tree locally using CIDv1, raw leaves and 1 MiB chunks. It compares the identifier returned by each pinning service with the local result. The [CLI](../crates/cli/src/publish.rs) also fetches published content back and compares it. A matching response describes what the service returned at that moment. Future retrieval still depends on retained copies.
+The [publisher](../crates/content/src/publish.rs) builds the IPFS tree locally using CIDv1, raw leaves and 1 MiB chunks. It compares the identifier returned by each pinning service with the local result. The [CLI](../crates/cli/src/publish.rs) also fetches Arweave content back and compares it. For IPFS, it does this only when you pass `--gateway`. A matching response describes what the service returned at that moment. Future retrieval still depends on retained copies.
 
 For encrypted media, the [blob format](../crates/content/src/blob.rs) authenticates the position and total count of the chunks. The content reference identifies the encrypted bytes. The receiving device also needs the decryption material carried with the message. Keep keys, file contents and private references out of reports.
 

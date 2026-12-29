@@ -4,7 +4,7 @@
 //! `127.0.0.1` on a port the OS chooses, makes a 256-bit token, and writes one
 //! ready line to stdout, which only the parent can read. Every request must
 //! carry the token, a `Host` naming this server and no browser markers.
-//! Version 0 serves health, version and read-only status only: no keys, no
+//! Version 1 serves health, version and read-only status only: no keys, no
 //! signing, no account data. The design and threat model are in
 //! docs/serve.md.
 

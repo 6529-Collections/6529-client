@@ -1,5 +1,6 @@
 //! `c6529 publish`: publishes a file content-addressed, then fetches it back
-//! through the verified fetch path and compares (R17 C1 follow-up).
+//! through the verified fetch path and compares (R17 C1 follow-up). For IPFS
+//! the fetch happens only with `--gateway`.
 //!
 //! ```text
 //! c6529 publish <file> --to ipfs [--kubo-api http://127.0.0.1:5001] [--kubo-mode add|import]
@@ -15,6 +16,9 @@
 //! - Arweave: signed by the signer process, which takes a throwaway test key
 //!   from `C6529_ARWEAVE_TEST_JWK` for arlocal only. No real network is
 //!   allowed until the owner decides who publishes and pays (MG8).
+//!
+//! `--encrypt`, `--private-ok` and `--mint` take `1` or `0`. Any other value,
+//! a repeated or unknown option or an extra argument stops publication.
 //!
 //! Object keys of encrypted media are never printed: the command seals,
 //! publishes, fetches back and decrypts in memory, and reports the result.
@@ -39,6 +43,40 @@ const USER_AGENT: &str = concat!("6529-client/", env!("CARGO_PKG_VERSION"), " (p
 /// never sent).
 const NO_BLOB: &str = "0x00000000000000000000000000000000";
 
+/// Options that take a value.
+const VALUES: [&str; 8] = [
+    "to",
+    "kubo-api",
+    "kubo-mode",
+    "gateway",
+    "pinning-service",
+    "arweave",
+    "network",
+    "content-type",
+];
+/// Options that are `1` (on) or `0` (off).
+pub(super) const FLAGS: [&str; 3] = ["encrypt", "private-ok", "mint"];
+
+/// Refuses a command line that is not fully understood. A mistyped
+/// `--encrypt` must not publish the plaintext.
+fn check_options(args: &Args) -> Result<(), String> {
+    for (name, value) in &args.opts {
+        let name = name.as_str();
+        if FLAGS.contains(&name) {
+            if value != "1" && value != "0" {
+                return Err(format!("publish: --{name} must be 1 or 0"));
+            }
+        } else if !VALUES.contains(&name) {
+            return Err(format!("publish: unknown option --{name}"));
+        }
+    }
+    if let Some(extra) = args.positional.get(1) {
+        return Err(format!("publish: unexpected argument {extra}"));
+    }
+    Ok(())
+}
+
+/// Whether a flag is on; `check_options` has refused other values.
 fn flag(args: &Args, name: &str) -> bool {
     args.opts.get(name).is_some_and(|v| v == "1")
 }
@@ -51,6 +89,7 @@ fn how(v: VerifiedBy) -> String {
 }
 
 pub fn publish(args: &Args) -> Result<(), String> {
+    check_options(args)?;
     let file = args
         .positional
         .first()

@@ -19,15 +19,16 @@
 
 use super::BackupError;
 use super::api::{ApiBackup, E2eeBackupApi};
-use super::chain::{ChainState, ChainTip, LinkMode, link_chunk};
+use super::chain::{ChainState, ChainTip, LinkMode, Linked, link_chunk};
 use super::crypto::{
     MAX_SEGMENT_BYTES, chunk_hash, derive_chunk_key, new_backup_key, open_envelope, seal_chunk,
     seal_envelope,
 };
 use super::format::{
-    BackupHistory, EncodedSegment, Segment, decode_segment, fingerprint, merge_segments,
-    message_json, message_key, pack_segments,
+    BackupHistory, EncodedSegment, Segment, decode_segment, merge_segments, message_key,
+    pack_segments,
 };
+use super::merge::{Prints, ServerCopy, group_key, group_print, message_print};
 use super::recovery::{RecoveryCode, generate_recovery_code, parse_recovery_code};
 use crate::engine::Engine;
 use crate::types::EngineStatus;
@@ -92,6 +93,14 @@ struct LocalState {
     chain: ChainState,
     group_prints: BTreeMap<String, String>,
     message_prints: BTreeMap<String, String>,
+    /// While a new chain is written: the prints of the last uploads before
+    /// it, to tell this device's changes from copies others have updated.
+    #[serde(default, skip_serializing_if = "Prints::is_empty")]
+    known: Prints,
+    /// Exact chunks this device submitted at a conflicting position. Only
+    /// these local duplicates can be omitted when rebuilding a fork.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    own_forks: BTreeMap<u64, String>,
 }
 
 impl LocalState {
@@ -106,8 +115,34 @@ impl LocalState {
 
     fn start_new_chain(&mut self) {
         self.chain.restart = true;
-        self.group_prints.clear();
-        self.message_prints.clear();
+        self.known.groups.append(&mut self.group_prints);
+        self.known.messages.append(&mut self.message_prints);
+    }
+
+    /// A new chain because the server's is broken: earlier uploads may be
+    /// lost, so they say nothing about what the server holds.
+    fn replace_broken_chain(&mut self) {
+        self.start_new_chain();
+        self.known = Prints::default();
+    }
+
+    fn replacing(&self) -> bool {
+        self.chain.restart || self.compact_through_seq.is_some()
+    }
+
+    /// Notes that the chain accounts for this device's copies (`own`) of
+    /// the segment's records.
+    fn mark_uploaded(&mut self, segment: &EncodedSegment, own: &Prints) {
+        for key in segment.groups.iter().map(group_key) {
+            if let Some(p) = own.groups.get(&key) {
+                self.group_prints.insert(key, p.clone());
+            }
+        }
+        for key in segment.messages.iter().map(|m| message_key(&m.g, &m.id)) {
+            if let Some(p) = own.messages.get(&key) {
+                self.message_prints.insert(key, p.clone());
+            }
+        }
     }
 
     /// Moves past one chunk found on the server.
@@ -128,18 +163,14 @@ impl LocalState {
             groups: h
                 .groups
                 .iter()
-                .filter(|g| {
-                    self.group_prints.get(&g.g)
-                        != Some(&fingerprint(&serde_json::to_value(g).unwrap_or_default()))
-                })
+                .filter(|g| self.group_prints.get(&group_key(g)) != Some(&group_print(g)))
                 .cloned()
                 .collect(),
             messages: h
                 .messages
                 .iter()
                 .filter(|m| {
-                    self.message_prints.get(&message_key(&m.g, &m.id))
-                        != Some(&fingerprint(&message_json(m)))
+                    self.message_prints.get(&message_key(&m.g, &m.id)) != Some(&message_print(m))
                 })
                 .cloned()
                 .collect(),
@@ -158,6 +189,8 @@ pub struct BackupManager {
     api: Box<dyn E2eeBackupApi>,
     snapshot: BackupSnapshot,
     local: Option<LocalState>,
+    /// The server's chain while this device replaces it.
+    server: Option<ServerCopy>,
 }
 
 impl std::fmt::Debug for BackupManager {
@@ -193,6 +226,7 @@ impl BackupManager {
                 last_error: None,
             },
             local: None,
+            server: None,
         }
     }
 
@@ -219,6 +253,7 @@ impl BackupManager {
 
     fn forget(&mut self, engine: &mut Engine) -> Result<(), BackupError> {
         self.local = None;
+        self.server = None;
         self.save(engine)
     }
 
@@ -337,6 +372,8 @@ impl BackupManager {
             chain: ChainState::default(),
             group_prints: BTreeMap::new(),
             message_prints: BTreeMap::new(),
+            known: Prints::default(),
+            own_forks: BTreeMap::new(),
         });
         self.save(engine)?;
         self.snapshot.phase = BackupPhase::On;
@@ -376,9 +413,9 @@ impl BackupManager {
             return Ok(false);
         }
         let device_key = Self::device_key(engine)?;
-        let segments = self.pending_segments(engine)?;
+        let (segments, own) = self.pending_segments(engine)?;
         for segment in &segments {
-            if self.append_segment(engine, &device_key, segment)? {
+            if self.append_segment(engine, &device_key, segment, &own)? {
                 return Ok(true);
             }
         }
@@ -390,9 +427,19 @@ impl BackupManager {
             local.activated = true;
         }
         if let Some(through) = local.compact_through_seq {
+            if !segments.is_empty() {
+                // Another device may have appended during the upload: the
+                // next run looks again before the old chunks go.
+                self.local = Some(local);
+                self.save(engine)?;
+                return Ok(true);
+            }
             let r = self.api.compact(&local.backup_id, &device_key, through);
             backup = Some(self.with_backup(engine, r)?);
             local.compact_through_seq = None;
+            local.known = Prints::default();
+            local.own_forks.retain(|seq, _| *seq > through);
+            self.server = None;
         }
         local.last_backup_at = Some(engine.now());
         self.local = Some(local.clone());
@@ -403,11 +450,25 @@ impl BackupManager {
         }
         let mut again = false;
         if backup.is_some_and(|b| b.chunk_count >= COMPACT_AT_CHUNKS) && !local.chain.restart {
-            // Re-upload everything as a new chain, then drop what came before.
-            local.start_new_chain();
-            self.local = Some(local.clone());
-            self.save(engine)?;
-            again = true;
+            // Re-upload everything as a new chain, then drop what came
+            // before. The chain is read first: when that fails (a download
+            // limit), backups go on in the old one, and the next try reads
+            // on from there.
+            let read = self.read_server(engine);
+            let current = self
+                .server
+                .as_ref()
+                .is_some_and(|s| s.read_to >= local.chain.seq);
+            match read {
+                Ok(()) if current => {
+                    local.start_new_chain();
+                    self.local = Some(local.clone());
+                    self.save(engine)?;
+                    again = true;
+                }
+                Err(BackupError::Replaced) => return Err(BackupError::Replaced),
+                Ok(()) | Err(_) => {}
+            }
         }
         let status = self
             .api
@@ -431,28 +492,166 @@ impl BackupManager {
         Ok(again)
     }
 
-    /// What to upload this run, after catching up with the server's chain.
+    /// What to upload this run, after catching up with the server's chain,
+    /// and the prints of this device's own copies.
     fn pending_segments(
         &mut self,
         engine: &mut Engine,
-    ) -> Result<Vec<EncodedSegment>, BackupError> {
+    ) -> Result<(Vec<EncodedSegment>, Prints), BackupError> {
         let history = engine.backup_history().map_err(|_| BackupError::Failed)?;
+        let own = Prints::of(&history);
         let now = engine.now();
-        let pack =
-            |local: &LocalState| pack_segments(&local.changed(&history), MAX_SEGMENT_BYTES, now);
         let local = self.local.clone().ok_or(BackupError::Replaced)?;
-        let segments = pack(&local)?;
-        if segments.is_empty() {
-            return Ok(segments);
+        if !local.replacing() {
+            let segments = pack_segments(&local.changed(&history), MAX_SEGMENT_BYTES, now)?;
+            if segments.is_empty() || !self.catch_up(engine)? {
+                return Ok((segments, own));
+            }
+            self.replace_broken_chain(engine)?;
+        } else if self.catch_up(engine)? {
+            self.replace_broken_chain(engine)?;
         }
-        if !self.catch_up(engine)? {
-            return Ok(segments);
-        }
+        // Read after catching up: nothing goes into the new chain behind a
+        // chunk that was not read.
+        self.read_server(engine)?;
         let mut local = self.local.clone().ok_or(BackupError::Replaced)?;
-        local.start_new_chain();
-        self.local = Some(local.clone());
+        let server = self.server.as_ref().ok_or(BackupError::Failed)?;
+        if server.read_to < local.chain.seq {
+            // The list can temporarily omit the last verified append.
+            // Post ordinary changes at the verified position. A later run
+            // can resume compaction after it has seen the whole chain.
+            if !local.chain.restart || local.compact_through_seq.is_some() || local.known.is_empty()
+            {
+                // Keep both chains until the listing catches up. The
+                // server counter distinguishes lag from an actual rollback.
+                let r = self.api.get_backup(&local.backup_id);
+                let backup = self.with_backup(engine, r)?;
+                return Err(if backup.next_seq <= local.chain.seq {
+                    BackupError::Corrupt
+                } else {
+                    BackupError::Failed
+                });
+            }
+            local.chain.restart = false;
+            local.group_prints = std::mem::take(&mut local.known.groups);
+            local.message_prints = std::mem::take(&mut local.known.messages);
+            let segments = pack_segments(&local.changed(&history), MAX_SEGMENT_BYTES, now)?;
+            self.local = Some(local);
+            self.save(engine)?;
+            return Ok((segments, own));
+        }
+        let through = if local.chain.restart {
+            u64::MAX
+        } else {
+            local.compact_through_seq.unwrap_or(0)
+        };
+        let mut prints = Prints {
+            groups: std::mem::take(&mut local.group_prints),
+            messages: std::mem::take(&mut local.message_prints),
+        };
+        let missing = server.missing(&history, through, &local.known, &mut prints);
+        local.group_prints = prints.groups;
+        local.message_prints = prints.messages;
+        self.local = Some(local);
         self.save(engine)?;
-        pack(&local)
+        Ok((pack_segments(&missing, MAX_SEGMENT_BYTES, now)?, own))
+    }
+
+    fn replace_broken_chain(&mut self, engine: &mut Engine) -> Result<(), BackupError> {
+        let local = self.local.as_mut().ok_or(BackupError::Replaced)?;
+        local.replace_broken_chain();
+        self.save(engine)
+    }
+
+    /// Reads the server's chunks this device has not read yet. A new chain
+    /// replaces them, and they may carry history from other devices that
+    /// this one never had. A regular rewrite stops on a failed read. A
+    /// repair can skip only a known duplicate from this device.
+    fn read_server(&mut self, engine: &mut Engine) -> Result<(), BackupError> {
+        let local = self.local.clone().ok_or(BackupError::Replaced)?;
+        let mut copy = self
+            .server
+            .take()
+            .filter(|c| c.backup_id == local.backup_id)
+            .unwrap_or_else(|| ServerCopy::new(&local.backup_id));
+        let read = self.read_chunks(engine, &local, &mut copy);
+        if read != Err(BackupError::Replaced) {
+            // Also after a failure: the next try reads on from here.
+            self.server = Some(copy);
+        }
+        read
+    }
+
+    fn read_chunks(
+        &mut self,
+        engine: &mut Engine,
+        local: &LocalState,
+        copy: &mut ServerCopy,
+    ) -> Result<(), BackupError> {
+        let key = local.key()?;
+        loop {
+            let r = self
+                .api
+                .list_chunks(&local.backup_id, copy.read_to, LIST_PAGE);
+            let page = self.with_backup(engine, r)?;
+            for item in &page.items {
+                if item.seq <= copy.read_to {
+                    return Err(BackupError::Corrupt);
+                }
+                if let Some((tip, json)) =
+                    self.read_link(engine, local, &key, copy.tip, item.seq)?
+                {
+                    copy.add(item.seq, decode_segment(&json)?);
+                    copy.tip = Some(tip);
+                }
+                copy.read_to = item.seq;
+            }
+            if page.next_after_seq.is_none() {
+                if copy.read_to == local.chain.seq && copy.tip != local.chain.tip() {
+                    return Err(BackupError::Corrupt);
+                }
+                return Ok(());
+            }
+            if page.items.is_empty() {
+                return Err(BackupError::Corrupt);
+            }
+        }
+    }
+
+    /// A missing chunk could contain another device's deletion. Never
+    /// rewrite past it. Only this device's exact, unlinked duplicate can
+    /// be skipped, since its local changes are included in the rewrite.
+    fn read_link(
+        &mut self,
+        engine: &mut Engine,
+        local: &LocalState,
+        key: &[u8; 32],
+        tip: Option<ChainTip>,
+        seq: u64,
+    ) -> Result<Option<Linked>, BackupError> {
+        let chunk = match self.api.get_chunk(&local.backup_id, seq) {
+            Err(e) if e.status == 404 => {
+                let r = self.api.get_backup(&local.backup_id);
+                self.with_backup(engine, r)?;
+                // A concurrent rewrite can remove the old prefix between
+                // listing and download. Retry against the replacement.
+                let r = self.api.list_chunks(&local.backup_id, 0, 1);
+                let page = self.with_backup(engine, r)?;
+                if page.items.first().is_some_and(|item| item.seq > seq) {
+                    return Err(BackupError::Failed);
+                }
+                return Err(BackupError::Corrupt);
+            }
+            Err(e) => return Err(BackupError::from_api(&e)),
+            Ok(c) if c.seq != seq => return Err(BackupError::Corrupt),
+            Ok(c) => c,
+        };
+        let data = unb64(&chunk.data, "chunk").map_err(|_| BackupError::Corrupt)?;
+        let linked = link_chunk(key, &local.backup_id, tip, &data, LinkMode::Adopt)?;
+        if linked.is_none() && local.own_forks.get(&seq) != Some(&b64(&chunk_hash(&data))) {
+            return Err(BackupError::Corrupt);
+        }
+        Ok(linked)
     }
 
     /// Follows the chunks after this device's last seen seq: its own
@@ -474,21 +673,9 @@ impl BackupManager {
                 .filter(|s| *s > after)
                 .collect();
             for seq in &items {
-                let r = self.api.get_chunk(&local.backup_id, *seq);
-                let chunk = self.with_backup(engine, r)?;
-                let data = unb64(&chunk.data, "chunk").unwrap_or_default();
-                let linked = if chunk.seq == *seq {
-                    link_chunk(
-                        &key,
-                        &local.backup_id,
-                        local.chain.tip(),
-                        &data,
-                        LinkMode::Adopt,
-                    )?
-                    .map(|(t, _)| t)
-                } else {
-                    None
-                };
+                let linked = self
+                    .read_link(engine, &local, &key, local.chain.tip(), *seq)?
+                    .map(|(t, _)| t);
                 forked = linked.is_none();
                 local.follow(*seq, linked);
                 after = *seq;
@@ -509,10 +696,11 @@ impl BackupManager {
         engine: &mut Engine,
         device_key: &str,
         segment: &EncodedSegment,
+        own: &Prints,
     ) -> Result<bool, BackupError> {
         let mut retries = 0;
         loop {
-            match self.try_append(engine, device_key, segment)? {
+            match self.try_append(engine, device_key, segment, own)? {
                 Append::Appended => return Ok(false),
                 Append::Forked => return Ok(true),
                 Append::Conflict => {}
@@ -524,9 +712,13 @@ impl BackupManager {
             };
             if !followed {
                 let mut local = self.local.clone().ok_or(BackupError::Replaced)?;
-                local.start_new_chain();
+                local.replace_broken_chain();
                 self.local = Some(local);
                 self.save(engine)?;
+                return Ok(true);
+            }
+            if self.local.as_ref().is_some_and(LocalState::replacing) {
+                // The next run reads what arrived before it goes on.
                 return Ok(true);
             }
             retries += 1;
@@ -540,15 +732,26 @@ impl BackupManager {
         if self.catch_up(engine)? {
             return Ok(false);
         }
-        let mut local = self.local.clone().ok_or(BackupError::Replaced)?;
-        if local.chain.seq > seen {
+        if self.local.as_ref().is_some_and(|l| l.chain.seq > seen) {
             return Ok(true);
         }
+        // A delayed list can catch up. A missing position or a server
+        // rollback cannot be repaired safely from one device's history.
+        let local = self.local.clone().ok_or(BackupError::Replaced)?;
         let r = self.api.get_backup(&local.backup_id);
         let backup = self.with_backup(engine, r)?;
-        local.chain.seq = backup.next_seq.saturating_sub(1);
-        self.local = Some(local);
-        Ok(false)
+        let seq = seen + 1;
+        if backup.next_seq < seq {
+            return Err(BackupError::Corrupt);
+        }
+        if backup.next_seq > seq {
+            match self.api.get_chunk(&local.backup_id, seq) {
+                Err(e) if e.status == 404 => return Err(BackupError::Corrupt),
+                Err(e) => return Err(BackupError::from_api(&e)),
+                Ok(_) => {}
+            }
+        }
+        Err(BackupError::Failed)
     }
 
     fn try_append(
@@ -556,6 +759,7 @@ impl BackupManager {
         engine: &mut Engine,
         device_key: &str,
         segment: &EncodedSegment,
+        own: &Prints,
     ) -> Result<Append, BackupError> {
         let mut local = self.local.clone().ok_or(BackupError::Replaced)?;
         let key = local.key()?;
@@ -571,42 +775,36 @@ impl BackupManager {
             }
             other => self.with_backup(engine, other)?,
         };
+        if appended.seq < expected {
+            return Err(BackupError::Corrupt);
+        }
+        if appended.seq > expected {
+            local
+                .own_forks
+                .insert(appended.seq, b64(&chunk_hash(&data)));
+            // The server accepted two writes against the same parent. Keep
+            // the old position so catch_up follows both before repair. The
+            // accepted position alone says nothing about the skipped history.
+            local.replace_broken_chain();
+            self.local = Some(local);
+            self.save(engine)?;
+            return Ok(Append::Forked);
+        }
         let tip = ChainTip {
             epoch: link.epoch,
             index: link.index,
             hash: chunk_hash(&data),
         };
         local.chain = ChainState::at(tip, appended.seq, false);
-        for g in &segment.groups {
-            local.group_prints.insert(
-                g.g.clone(),
-                fingerprint(&serde_json::to_value(g).unwrap_or_default()),
-            );
-        }
-        for m in &segment.messages {
-            local
-                .message_prints
-                .insert(message_key(&m.g, &m.id), fingerprint(&message_json(m)));
-        }
-        let mut forked = false;
-        if link.index == 0 {
-            // A new chain: what came before goes once the snapshot is in.
-            if appended.seq > 1 {
-                local.compact_through_seq =
-                    Some(local.compact_through_seq.unwrap_or(0).max(appended.seq - 1));
-            }
-        } else if appended.seq != expected {
-            // Only a server that ignores expected_seq assigns another seq.
-            forked = true;
-            local.start_new_chain();
+        local.mark_uploaded(segment, own);
+        // A new chain: what came before goes once the snapshot is in.
+        if link.index == 0 && appended.seq > 1 {
+            local.compact_through_seq =
+                Some(local.compact_through_seq.unwrap_or(0).max(appended.seq - 1));
         }
         self.local = Some(local);
         self.save(engine)?;
-        Ok(if forked {
-            Append::Forked
-        } else {
-            Append::Appended
-        })
+        Ok(Append::Appended)
     }
 
     /// Restores history from the active backup with a recovery code. A
@@ -636,6 +834,7 @@ impl BackupManager {
         let (conversations, messages) = engine
             .import_backup_history(&history)
             .map_err(|_| BackupError::Failed)?;
+        let prints = Prints::of(&history);
         self.local = Some(LocalState {
             profile_id: engine.profile_id().to_string(),
             device_key,
@@ -646,21 +845,10 @@ impl BackupManager {
             last_backup_at: Some(engine.now()),
             compact_through_seq: None,
             chain,
-            group_prints: history
-                .groups
-                .iter()
-                .map(|g| {
-                    (
-                        g.g.clone(),
-                        fingerprint(&serde_json::to_value(g).unwrap_or_default()),
-                    )
-                })
-                .collect(),
-            message_prints: history
-                .messages
-                .iter()
-                .map(|m| (message_key(&m.g, &m.id), fingerprint(&message_json(m))))
-                .collect(),
+            group_prints: prints.groups,
+            message_prints: prints.messages,
+            known: Prints::default(),
+            own_forks: BTreeMap::new(),
         });
         self.save(engine)?;
         self.snapshot.phase = BackupPhase::On;

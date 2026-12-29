@@ -15,7 +15,7 @@
 //!
 //! | Class | Kept | Evicted |
 //! | --- | --- | --- |
-//! | `OwnUpload` | until two pinner receipts, then demoted to `Followed` | never before the receipts |
+//! | `OwnUpload` | until two pinner receipts, then demoted to `Followed` (`Pinned` while a pin lasts) | never before the receipts |
 //! | `Followed` | the caller's window (NC11) and the byte cap | oldest access first beyond the cap |
 //! | `Viewed` | LRU | first |
 //! | `PrivateCiphertext` | as `Followed` | as `Followed`; ciphertext only |
@@ -27,6 +27,10 @@ use crate::cid::sha256;
 use crate::verify::{ContentId, VerifiedBy, VerifiedBytes};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::{Path, PathBuf};
+
+// Only a successful put can replace this marker with a verification method.
+// Keep the actual length for accounting, including legitimate empty objects.
+const PURGE_PENDING: &str = "purge-pending";
 
 /// The index's format version, stored in the database.
 pub const CACHE_FORMAT: &str = "content-cache-v1";
@@ -71,8 +75,8 @@ impl CacheClass {
         match self {
             CacheClass::Thumbnail | CacheClass::Viewed => 0,
             CacheClass::Followed | CacheClass::PrivateCiphertext => 1,
-            CacheClass::OwnUpload => 2,
-            CacheClass::Pinned => 3,
+            CacheClass::Pinned => 2,
+            CacheClass::OwnUpload => 3,
         }
     }
 }
@@ -309,6 +313,14 @@ impl ContentCache {
         let key = cache_key(v.content_id());
         let now = (self.clock)();
         let class = match self.entry_by_key(&key)? {
+            // An upload that has its receipts does not wait for them again.
+            Some(old)
+                if old.class == CacheClass::Pinned
+                    && meta.class == CacheClass::OwnUpload
+                    && old.receipts >= 2 =>
+            {
+                old.class
+            }
             Some(old) if old.class.strength() > meta.class.strength() => old.class,
             _ => meta.class,
         };
@@ -347,6 +359,11 @@ impl ContentCache {
         let Some(row) = self.entry_by_key(&key)? else {
             return Ok(None);
         };
+        if row.verified_by == PURGE_PENDING {
+            // A failed unlink leaves the marker in place for the next retry.
+            let _ = self.delete_row(&key, &row.sha256);
+            return Ok(None);
+        }
         let path = self.object_path(&row.sha256);
         let bytes = match std::fs::read(&path) {
             Ok(b) => b,
@@ -356,9 +373,14 @@ impl ContentCache {
             }
             Err(e) => return Err(io_err(e)),
         };
-        if crate::hex(&sha256(&bytes)) != row.sha256 || bytes.len() as u64 != row.size {
-            self.delete_row(&key, &row.sha256)?;
-            let _ = std::fs::remove_file(&path);
+        let damaged = crate::hex(&sha256(&bytes)) != row.sha256;
+        if damaged || bytes.len() as u64 != row.size {
+            // If the file cannot be removed, the next `put` replaces it.
+            let _ = self.delete_row(&key, &row.sha256);
+            // An intact file may belong to another id, so it is left alone.
+            if damaged {
+                let _ = std::fs::remove_file(&path);
+            }
             return Ok(None);
         }
         self.db
@@ -407,16 +429,14 @@ impl ContentCache {
         self.entry_by_key(&cache_key(id))
     }
 
-    /// Deletes a row, and its file when no other row shares it.
+    /// Deletes a row, and its file when no other row shares it. The file
+    /// goes first: if that fails, the row stays and a retry can finish.
     fn delete_row(&mut self, key: &str, sha_hex: &str) -> Result<(), ContentError> {
-        self.db
-            .execute("DELETE FROM content WHERE id = ?1", [key])
-            .map_err(db_err)?;
         let shared: i64 = self
             .db
             .query_row(
-                "SELECT COUNT(*) FROM content WHERE sha256 = ?1",
-                [sha_hex],
+                "SELECT COUNT(*) FROM content WHERE sha256 = ?1 AND id != ?2",
+                [sha_hex, key],
                 |r| r.get(0),
             )
             .map_err(db_err)?;
@@ -427,6 +447,9 @@ impl ContentCache {
                 Err(e) => return Err(io_err(e)),
             }
         }
+        self.db
+            .execute("DELETE FROM content WHERE id = ?1", [key])
+            .map_err(db_err)?;
         Ok(())
     }
 
@@ -461,40 +484,51 @@ impl ContentCache {
     }
 
     /// Records a pinner receipt for an own upload; the second demotes it to
-    /// `Followed`, after which it may be evicted.
+    /// `Followed`, after which it may be evicted, or to `Pinned` while a pin
+    /// on it lasts.
     pub fn record_receipt(&mut self, id: &ContentId) -> Result<(), ContentError> {
         self.db
             .execute(
                 "UPDATE content SET receipts = receipts + 1,
-                   class = CASE WHEN class = ?2 AND receipts + 1 >= 2 THEN ?3 ELSE class END
+                   class = CASE WHEN class != ?2 OR receipts + 1 < 2 THEN class
+                                WHEN pinned_until > ?5 THEN ?4 ELSE ?3 END
                  WHERE id = ?1",
                 params![
                     cache_key(id),
                     CacheClass::OwnUpload.code(),
-                    CacheClass::Followed.code()
+                    CacheClass::Followed.code(),
+                    CacheClass::Pinned.code(),
+                    (self.clock)()
                 ],
             )
             .map_err(db_err)?;
         Ok(())
     }
 
-    /// Keeps `id` (pinner mode) until `until_ms`.
+    /// Keeps `id` (pinner mode) until `until_ms`. An own upload still waiting
+    /// for its receipts stays one, so the pin running out does not release it.
     pub fn pin_until(&mut self, id: &ContentId, until_ms: i64) -> Result<(), ContentError> {
         self.db
             .execute(
-                "UPDATE content SET pinned_until = ?2, class = ?3 WHERE id = ?1",
-                params![cache_key(id), until_ms, CacheClass::Pinned.code()],
+                "UPDATE content SET pinned_until = ?2,
+                   class = CASE WHEN class = ?4 THEN class ELSE ?3 END
+                 WHERE id = ?1",
+                params![
+                    cache_key(id),
+                    until_ms,
+                    CacheClass::Pinned.code(),
+                    CacheClass::OwnUpload.code()
+                ],
             )
             .map_err(db_err)?;
         Ok(())
     }
 
-    /// Removes `id` now. A label or denylist purge also blocks refetching.
+    /// Removes `id` now. A label or denylist purge also blocks refetching,
+    /// and the block holds even if the removal fails. After an error, call
+    /// it again to finish the removal.
     pub fn purge(&mut self, id: &ContentId, why: PurgeReason) -> Result<(), ContentError> {
         let key = cache_key(id);
-        if let Some(row) = self.entry_by_key(&key)? {
-            self.delete_row(&key, &row.sha256)?;
-        }
         if why.blocks_refetch() {
             self.db
                 .execute(
@@ -503,6 +537,16 @@ impl ContentCache {
                     params![key, why.as_str(), (self.clock)()],
                 )
                 .map_err(db_err)?;
+        }
+        if let Some(row) = self.entry_by_key(&key)? {
+            // Invalidate the verification before attempting to unlink the file.
+            self.db
+                .execute(
+                    "UPDATE content SET verified_by = ?2 WHERE id = ?1",
+                    params![key, PURGE_PENDING],
+                )
+                .map_err(db_err)?;
+            self.delete_row(&key, &row.sha256)?;
         }
         Ok(())
     }
@@ -551,7 +595,8 @@ impl ContentCache {
     /// Evicts until both caps hold: `Viewed` first by least recent access,
     /// then `Followed`, `PrivateCiphertext` and expired pins by oldest
     /// access. Own uploads before their receipts and live pins are never
-    /// evicted.
+    /// evicted. An object that cannot be removed is skipped and tried again
+    /// next time; it is an error only if a cap is still exceeded.
     pub fn enforce_caps(&mut self) -> Result<(), ContentError> {
         let now = (self.clock)();
         if let Some(window) = self.caps.followed_window_ms {
@@ -564,7 +609,7 @@ impl ContentCache {
                 ],
             )?;
             for (key, sha) in old {
-                self.delete_row(&key, &sha)?;
+                let _ = self.delete_row(&key, &sha);
             }
         }
         for thumbnails in [false, true] {
@@ -595,11 +640,19 @@ impl ContentCache {
                     ],
                 )?
             };
+            let mut failed = None;
             for (key, sha) in order {
                 if self.bytes_in(thumbnails)? <= cap {
                     break;
                 }
-                self.delete_row(&key, &sha)?;
+                if let Err(e) = self.delete_row(&key, &sha) {
+                    failed.get_or_insert(e);
+                }
+            }
+            if let Some(e) = failed
+                && self.bytes_in(thumbnails)? > cap
+            {
+                return Err(e);
             }
         }
         Ok(())

@@ -86,7 +86,11 @@ fn fetcher(args: &Args) -> Result<Fetcher, String> {
     }
     if let Some(mb) = args.opts.get("max-mb") {
         let mb: u64 = mb.parse().map_err(|_| "--max-mb must be a number")?;
-        f.limits.max_bytes = mb * 1024 * 1024;
+        // The fetcher reads up to twice the limit, so that must fit too.
+        f.limits.max_bytes = mb
+            .checked_mul(1024 * 1024)
+            .filter(|b| b.checked_mul(2).is_some())
+            .ok_or("--max-mb is too large")?;
     }
     f.arweave_owner = args.opts.get("arweave-owner").cloned();
     Ok(f)
@@ -141,19 +145,49 @@ pub fn fetch(args: &Args) -> Result<(), String> {
         ContentUri::Arweave(id) => Some(ContentId::Arweave(*id)),
         ContentUri::Ipfs { .. } => None,
     };
-    if let (Some(c), Some(id)) = (cache.as_mut(), &cache_id)
-        && let Some(v) = c.get(id).map_err(|e| e.to_string())?
-    {
-        println!(
-            "{uri}\tverified\tcache\t{} bytes\t{} ms",
-            v.len(),
-            t.elapsed().as_millis()
-        );
+    let json = args.opts.get("json").is_some_and(|v| v == "1");
+    // Check the block list even when the signer must come from the gateway.
+    let cached = match (cache.as_mut(), &cache_id) {
+        (Some(c), Some(id @ ContentId::Arweave(_))) if f.arweave_owner.is_some() => {
+            if c.is_blocked(id).map_err(|e| e.to_string())? {
+                return Err(client_content::ContentError::Blocked(id.to_string()).to_string());
+            }
+            None
+        }
+        (Some(c), Some(id)) => c.get(id).map_err(|e| e.to_string())?,
+        _ => None,
+    };
+    if let Some(v) = cached {
+        let total = t.elapsed().as_millis() as u64;
+        if v.len() as u64 > f.limits.max_bytes {
+            let e = format!("the cached object has {} bytes, over --max-mb", v.len());
+            if json {
+                println!("{}", report(&uri, &Err(e.clone()), total));
+            }
+            return Err(e);
+        }
+        if json {
+            let hit = json!({
+                "uri": uri.to_string(),
+                "ok": true,
+                "source": "cache",
+                "method": "cache",
+                "verified_by": how(v.verified_by()),
+                "bytes": v.len(),
+                "fetch_ms": 0,
+                "verify_ms": total,
+                "total_ms": total,
+                "failed_sources": [],
+            });
+            println!("{hit}");
+        } else {
+            println!("{uri}\tverified\tcache\t{} bytes\t{total} ms", v.len());
+        }
         return write_out(args, v.as_bytes());
     }
     let r = f.fetch(&uri).map_err(|e| e.to_string());
     let total = t.elapsed().as_millis() as u64;
-    if args.opts.get("json").is_some_and(|v| v == "1") {
+    if json {
         println!("{}", report(&uri, &r, total));
     }
     let fetched = r?;
@@ -165,16 +199,18 @@ pub fn fetch(args: &Args) -> Result<(), String> {
             a.error.as_deref().unwrap_or("")
         );
     }
-    println!(
-        "{uri}\tverified\t{}\t{}\t{}\t{} bytes\tfetch {} ms\tverify {} ms\ttotal {} ms",
-        fetched.source,
-        fetched.method,
-        how(fetched.bytes.verified_by()),
-        fetched.bytes.len(),
-        fetched.fetch_ms,
-        fetched.verify_ms,
-        total
-    );
+    if !json {
+        println!(
+            "{uri}\tverified\t{}\t{}\t{}\t{} bytes\tfetch {} ms\tverify {} ms\ttotal {} ms",
+            fetched.source,
+            fetched.method,
+            how(fetched.bytes.verified_by()),
+            fetched.bytes.len(),
+            fetched.fetch_ms,
+            fetched.verify_ms,
+            total
+        );
+    }
     if let Some(c) = cache.as_mut() {
         let meta = client_content::PutMeta {
             class: CacheClass::Viewed,
@@ -285,6 +321,10 @@ pub fn fetch_batch(args: &Args) -> Result<(), String> {
     );
     for (k, n) in by {
         println!("  {n}\t{k}");
+    }
+    let failed = results.len() - ok.len();
+    if failed > 0 {
+        return Err(format!("{failed} of {} items failed", results.len()));
     }
     Ok(())
 }
