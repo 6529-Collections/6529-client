@@ -46,6 +46,21 @@ use std::time::{Duration, Instant};
 
 /// REST as this adapter needs it: the core's `Api` reads plus raw writes.
 pub trait LegacyRest: Api {
+    /// Adapters with mutable credentials must check the identity against
+    /// the same credential snapshot used to send the request.
+    fn send_for(
+        &self,
+        account: Option<&str>,
+        method: &str,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value, ApiError> {
+        if self.posting_account().as_deref() != account {
+            return Err(ApiError::AccountChanged);
+        }
+        self.send(method, path, body)
+    }
+
     /// Sends `method` (`POST` or `DELETE`) to `path` under the API base.
     fn send(
         &self,
@@ -56,6 +71,16 @@ pub trait LegacyRest: Api {
 }
 
 impl LegacyRest for HttpApi {
+    fn send_for(
+        &self,
+        account: Option<&str>,
+        method: &str,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value, ApiError> {
+        self.write_drop_for(account, method, path, body)
+    }
+
     fn send(
         &self,
         method: &str,
@@ -273,11 +298,12 @@ impl LegacyAdapter {
 
     fn write(
         &self,
+        account: Option<&str>,
         method: &str,
         path: &str,
         body: &serde_json::Value,
     ) -> Result<Option<DropRecord>, Result<PublishAck, TransportError>> {
-        match self.rest.send(method, path, body) {
+        match self.rest.send_for(account, method, path, body) {
             Ok(v) if v.get("id").is_some() && v.get("serial_no").is_some() => {
                 let wave = v
                     .get("wave")
@@ -288,7 +314,12 @@ impl LegacyAdapter {
                 Ok(DropRecord::from_api(&wave, &v).ok())
             }
             Ok(_) => Ok(None),
+            Err(ApiError::AccountChanged) => Err(Err(TransportError::AccountChanged)),
             Err(e) if e.retryable() => Err(Err(TransportError::Network(e.to_string()))),
+            // An expired sign-in says nothing about the event itself.
+            Err(e @ ApiError::Http { status: 401, .. }) => {
+                Err(Err(TransportError::Network(e.to_string())))
+            }
             Err(ApiError::Http { status, body }) => Err(Ok(PublishAck {
                 event_id: String::new(),
                 status: PublishStatus::Rejected(format!(
@@ -335,16 +366,19 @@ fn emit_all(
     shared: &mut Shared,
     source: &SourceId,
     received: Instant,
+    pick: impl Fn(&Filter) -> bool,
     make: impl Fn(SubId) -> Signal,
 ) {
     shared.subs.retain(|s| {
-        s.to.send(Tagged {
-            source: source.clone(),
-            sub: s.id,
-            signal: make(s.id),
-            received,
-        })
-        .is_ok()
+        !pick(&s.filter)
+            || s.to
+                .send(Tagged {
+                    source: source.clone(),
+                    sub: s.id,
+                    signal: make(s.id),
+                    received,
+                })
+                .is_ok()
     });
 }
 
@@ -426,8 +460,21 @@ fn handle(
             let fetched = rest.drop_by_id(&drop_id);
             let mut s = lock(shared);
             s.stats.refs_fetched += 1;
-            if let Ok(d) = fetched {
-                deliver_drop(&mut s, source, received, d, None, LegacyFrameKind::Ref);
+            match fetched {
+                Ok(d) => deliver_drop(&mut s, source, received, d, None, LegacyFrameKind::Ref),
+                Err(_) => {
+                    s.stats.resyncs += 1;
+                    emit_all(
+                        &mut s,
+                        source,
+                        received,
+                        |f| f.has_wave(&wave_id),
+                        |sub| Signal::Resync {
+                            sub,
+                            reason: ResyncReason::FetchFailed,
+                        },
+                    );
+                }
             }
         }
         Inbound::Deleted { wave_id, drop_id } => {
@@ -495,9 +542,15 @@ fn handle(
                 },
             );
         }
-        Inbound::WavesChanged => emit_all(&mut s, source, received, |_| Signal::Wake {
-            reason: WakeReason::WavesChanged,
-        }),
+        Inbound::WavesChanged => emit_all(
+            &mut s,
+            source,
+            received,
+            |_| true,
+            |_| Signal::Wake {
+                reason: WakeReason::WavesChanged,
+            },
+        ),
         Inbound::E2ee(hint) => emit(
             &mut s,
             source,
@@ -514,10 +567,13 @@ fn handle(
                 ResyncReason::ServerDroppedFrames
             };
             s.stats.resyncs += 1;
-            emit_all(&mut s, source, received, |sub| Signal::Resync {
-                sub,
-                reason,
-            });
+            emit_all(
+                &mut s,
+                source,
+                received,
+                |_| true,
+                |sub| Signal::Resync { sub, reason },
+            );
         }
         Inbound::Other(_) => {}
     }
@@ -634,7 +690,19 @@ impl Transport for LegacyAdapter {
         lock(&self.shared).status.clone()
     }
 
+    fn posting_account(&self) -> Option<String> {
+        self.rest.posting_account()
+    }
+
     fn publish(&self, e: &SignedEvent) -> Result<PublishAck, TransportError> {
+        self.publish_for(self.posting_account().as_deref(), e)
+    }
+
+    fn publish_for(
+        &self,
+        account: Option<&str>,
+        e: &SignedEvent,
+    ) -> Result<PublishAck, TransportError> {
         {
             let mut s = lock(&self.shared);
             if s.fail_publishes > 0 {
@@ -688,7 +756,7 @@ impl Transport for LegacyAdapter {
                 ));
             }
         };
-        match self.write(method, &path, &req) {
+        match self.write(account, method, &path, &req) {
             Ok(drop) => Ok(PublishAck {
                 event_id: e.id.clone(),
                 status: PublishStatus::Accepted,

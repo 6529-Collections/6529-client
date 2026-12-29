@@ -5,8 +5,10 @@ use client_core::api::{Api, ApiError, DropRecord, Nonce, Page, Session};
 use client_core::transport::{Inbound, Transport as FrameSource};
 use client_events::verify::SignedEvent;
 use client_transport::legacy::{LegacyAdapter, LegacyRest, LegacySocket};
+use client_transport::manager::{DeliveryManager, OutboxState};
 use client_transport::model::{PublishStatus, Receipt, TransportError};
 use client_transport::ports::Transport;
+use client_transport::sink::MemorySink;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,11 +16,16 @@ type Call = (String, String, serde_json::Value);
 
 #[derive(Default)]
 struct Recorder {
+    account: Mutex<Option<String>>,
     calls: Mutex<Vec<Call>>,
     answer: Mutex<Option<ApiError>>,
 }
 
 impl Api for Recorder {
+    fn posting_account(&self) -> Option<String> {
+        self.account.lock().unwrap().clone()
+    }
+
     fn wave_drops(&self, _: &str, _: Page) -> Result<Vec<DropRecord>, ApiError> {
         Ok(Vec::new())
     }
@@ -186,4 +193,68 @@ fn refusals_and_failures() {
         a.publish(&event(2, &[], Some("{}"))),
         Err(TransportError::Unsupported(_))
     ));
+}
+
+#[test]
+fn ambiguous_accounts_do_not_publish() {
+    let rests = [Arc::new(Recorder::default()), Arc::new(Recorder::default())];
+    let sources = rests
+        .iter()
+        .enumerate()
+        .map(|(i, rest)| {
+            *rest.account.lock().unwrap() = Some(i.to_string());
+            Arc::new(LegacyAdapter::start(
+                format!("legacy:{i}"),
+                rest.clone(),
+                Box::new(Idle),
+            )) as Arc<dyn Transport>
+        })
+        .collect();
+    let mut m = DeliveryManager::new(sources, None, MemorySink::default());
+    let idx = m.publish(event(1, &[], Some("{}")), 10);
+    assert!(matches!(m.outbox_state(idx), Some(OutboxState::Failed(_))));
+    m.pump_outbox(10);
+    assert!(rests.iter().all(|r| r.calls.lock().unwrap().is_empty()));
+}
+
+#[test]
+fn an_expired_sign_in_keeps_the_event_for_a_retry() {
+    let rest = Arc::new(Recorder::default());
+    let a = LegacyAdapter::start("legacy:test".into(), rest.clone(), Box::new(Idle));
+    let mut m = DeliveryManager::new(
+        vec![Arc::new(a) as Arc<dyn Transport>],
+        None,
+        MemorySink::default(),
+    );
+    *rest.answer.lock().unwrap() = Some(ApiError::Http {
+        status: 401,
+        body: "expired".into(),
+    });
+    *rest.account.lock().unwrap() = Some("first".into());
+    let post = event(1, &[], Some(r#"{"parts":[{"content":"keep me"}]}"#));
+    let idx = m.publish(post, 10);
+    assert!(m.pump_outbox(10).is_empty(), "a 401 is not final");
+    let Some(OutboxState::Pending {
+        attempts: 1,
+        next_at_ms,
+    }) = m.outbox_state(idx).cloned()
+    else {
+        panic!("{:?}", m.outbox_state(idx));
+    };
+    *rest.account.lock().unwrap() = Some("other".into());
+    let waiting = m.outbox_state(idx).cloned();
+    for n in 0..10 {
+        assert!(m.pump_outbox(next_at_ms + n * 30_000).is_empty());
+        assert_eq!(m.outbox_state(idx), waiting.as_ref());
+    }
+    assert_eq!(rest.calls.lock().unwrap().len(), 1);
+    *rest.account.lock().unwrap() = Some("first".into());
+    assert_eq!(m.pump_outbox(next_at_ms + 300_000), vec![idx]);
+    assert!(matches!(
+        m.outbox_state(idx),
+        Some(OutboxState::Sent { .. })
+    ));
+    let calls = rest.calls.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0], calls[1], "the retry sends the same request");
 }

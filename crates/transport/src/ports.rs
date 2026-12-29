@@ -8,6 +8,7 @@
 //! transport at once with no polling.
 
 use crate::model::*;
+use client_core::store::StoreError;
 use client_events::EventId;
 use client_events::revocation::SignedRevocation;
 use client_events::verify::{GrantProof, SignedEvent};
@@ -22,6 +23,21 @@ pub trait Transport: Send + Sync {
     /// Publishes a signed event. A refusal is an `Ok` with
     /// [`PublishStatus::Rejected`]; `Err` means the outcome is unknown.
     fn publish(&self, event: &SignedEvent) -> Result<PublishAck, TransportError>;
+    /// A relay that relies only on the event signature needs no account.
+    fn posting_account(&self) -> Option<String> {
+        None
+    }
+    /// A session-backed source must bind its write to the queued account.
+    fn publish_for(
+        &self,
+        _account: Option<&str>,
+        event: &SignedEvent,
+    ) -> Result<PublishAck, TransportError> {
+        if self.posting_account().is_some() {
+            return Err(TransportError::Unsupported("account-bound publishing"));
+        }
+        self.publish(event)
+    }
     /// Starts a subscription; its signals go to `to`, tagged with the
     /// returned id. `since` is a cursor this transport handed out earlier.
     fn subscribe(
@@ -62,10 +78,11 @@ pub trait SyncIndex {
 /// The store, as delivery writes to it. The core lane's store implements
 /// it; the UI reads only from the store (WAVES-PLAN section 2).
 pub trait EventSink: SyncIndex {
-    /// Stores an item; `true` when the store did not hold it before.
-    fn put(&mut self, item: &Envelope) -> bool;
-    /// Applies a deletion.
-    fn remove(&mut self, wave: &WaveRef, target: &ItemRef);
+    /// Stores an item; `true` when the store did not hold it before. An
+    /// error means it was not saved: the manager tries again.
+    fn put(&mut self, item: &Envelope) -> Result<bool, StoreError>;
+    /// Applies a deletion. An error means it was not applied.
+    fn remove(&mut self, wave: &WaveRef, target: &ItemRef) -> Result<(), StoreError>;
     /// Whether a legacy serial of the wave is held.
     fn holds_legacy_serial(&self, wave: &WaveRef, serial: i64) -> bool;
 }

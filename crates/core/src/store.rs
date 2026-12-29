@@ -93,6 +93,10 @@ CREATE TABLE IF NOT EXISTS coverage(wave_id TEXT NOT NULL, lo INTEGER NOT NULL, 
 CREATE TABLE IF NOT EXISTS pending_sends(
   client_id TEXT PRIMARY KEY, wave_id TEXT NOT NULL, client_drop_id TEXT NOT NULL UNIQUE,
   request TEXT NOT NULL, state TEXT NOT NULL, created_at INTEGER NOT NULL, server_drop_id TEXT);
+CREATE TABLE IF NOT EXISTS pending_accounts(
+  client_id TEXT PRIMARY KEY, account TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS forget_pending_account AFTER DELETE ON pending_sends
+BEGIN DELETE FROM pending_accounts WHERE client_id=OLD.client_id; END;
 CREATE TABLE IF NOT EXISTS media(
   url TEXT PRIMARY KEY, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, mime TEXT NOT NULL,
   verified_by TEXT NOT NULL);
@@ -224,6 +228,16 @@ impl Store {
         Ok(stats)
     }
 
+    /// Forget only the revision we checked. A later page may show it again
+    /// if the reader regains access. Only a deletion event is permanent.
+    pub(crate) fn evict_revision(&mut self, d: &DropRecord) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM drops WHERE wave_id=?1 AND id=?2 AND serial_no=?3 AND updated_at IS ?4",
+            params![d.wave_id, d.id, d.serial_no, d.updated_at],
+        )?;
+        Ok(())
+    }
+
     /// Removes drops and tombstones their ids.
     pub fn remove(&mut self, wave_id: &str, ids: &[String]) -> Result<usize> {
         let tx = self.conn.transaction()?;
@@ -328,7 +342,16 @@ impl Store {
     // Outbox -----------------------------------------------------------------
 
     pub fn insert_pending(&mut self, row: &PendingRow) -> Result<()> {
-        self.conn.execute(
+        self.insert_pending_for(row, None)
+    }
+
+    pub(crate) fn insert_pending_for(
+        &mut self,
+        row: &PendingRow,
+        account: Option<&str>,
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
             "INSERT INTO pending_sends(client_id, wave_id, client_drop_id, request, state, created_at, server_drop_id)
              VALUES(?1,?2,?3,?4,?5,?6,?7)",
             params![
@@ -341,7 +364,25 @@ impl Store {
                 row.server_drop_id
             ],
         )?;
+        if let Some(account) = account {
+            tx.execute(
+                "INSERT INTO pending_accounts(client_id, account) VALUES(?1, ?2)",
+                params![row.client_id, account],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
+    }
+
+    pub(crate) fn pending_account(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT account FROM pending_accounts WHERE client_id=?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?)
     }
 
     pub fn update_pending(

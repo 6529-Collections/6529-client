@@ -8,7 +8,8 @@
 //! - **tracks coverage**: how many sources delivered each item (k of n);
 //! - **keeps cursors** per (source, wave), and resumes from them;
 //! - **repairs gaps**: a `Gap` signal, a `Resync` or a resume without replay
-//!   becomes history pages until the store holds what was missed;
+//!   becomes history pages until the store holds what was missed; a request
+//!   that fails is repeated from the same place, with a growing delay;
 //! - **keeps the outbox**: a signed event is retried until a source accepts
 //!   it, with the core's retry policy (1 s doubling to 30 s, 5 attempts),
 //!   and a v1 event older than 10 minutes is handed back for re-signing,
@@ -18,6 +19,7 @@
 
 use crate::model::*;
 use crate::ports::{EventSink, RightsSource, Transport};
+use client_core::store::StoreError;
 use client_events::verify::{Limits, SignedEvent, check_event};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -58,11 +60,20 @@ pub enum Delivery {
         wave: WaveRef,
         target: ItemRef,
     },
+    /// The store could not save an item or a deletion. It is kept in memory
+    /// and written again; `New`, `Updated`, `Repaired` or `Removed` follows
+    /// once that works. Reported on the first failure only.
+    Unsaved {
+        source: SourceId,
+        error: String,
+    },
     /// A gap was signalled; `fetched` items closed it (0: it was not real).
+    /// Not reported when a request failed: a later `Resynced` follows.
     GapRepaired {
         wave: WaveRef,
         fetched: usize,
     },
+    /// A catch-up completed, at once or after failed attempts.
     Resynced {
         source: SourceId,
         fetched: usize,
@@ -114,6 +125,7 @@ pub enum OutboxState {
 
 #[derive(Clone, Debug)]
 struct OutboxEntry {
+    account: Option<String>,
     event: SignedEvent,
     state: OutboxState,
 }
@@ -141,6 +153,47 @@ fn fingerprint(e: &Envelope) -> u64 {
     h.finish()
 }
 
+/// History that could not be fetched yet: live items may already have moved
+/// the cursor and the store's top past it.
+struct Owed {
+    /// The request that failed.
+    page: Keyset,
+    attempts: u32,
+    next_at: Instant,
+}
+
+/// The page that starts earlier; `a` when the two cannot be compared.
+fn earlier(a: Keyset, b: Keyset) -> Keyset {
+    match (&a, &b) {
+        (Keyset::After(Position::Serial(x)), Keyset::After(Position::Serial(y))) if y < x => b,
+        (
+            Keyset::After(Position::Rseq {
+                log_epoch: e,
+                rseq: x,
+            }),
+            Keyset::After(Position::Rseq {
+                log_epoch: f,
+                rseq: y,
+            }),
+        ) if e == f && y < x => b,
+        _ => a,
+    }
+}
+
+/// A write the store refused, kept for another try.
+enum Unsaved {
+    Item {
+        item: Envelope,
+        source: SourceId,
+        received: Option<Instant>,
+    },
+    Removal {
+        wave: WaveRef,
+        target: ItemRef,
+        source: SourceId,
+    },
+}
+
 /// Delivery above N transports.
 pub struct DeliveryManager<S: EventSink> {
     sources: Vec<Arc<dyn Transport>>,
@@ -156,7 +209,13 @@ pub struct DeliveryManager<S: EventSink> {
     /// Lowercase legacy drop id -> the event id it was published as.
     aliases: HashMap<String, client_events::EventId>,
     cursors: BTreeMap<(SourceId, WaveRef), Cursor>,
+    /// (source, lowercase wave) -> history still to be fetched.
+    owed: BTreeMap<(SourceId, WaveRef), Owed>,
     outbox: Vec<OutboxEntry>,
+    /// Failed writes, oldest first.
+    unsaved: Vec<Unsaved>,
+    unsaved_attempts: u32,
+    unsaved_next_at: Instant,
     limits: Limits,
     pub stats: ManagerStats,
 }
@@ -198,7 +257,11 @@ impl<S: EventSink> DeliveryManager<S> {
             seen: HashMap::new(),
             aliases: HashMap::new(),
             cursors: BTreeMap::new(),
+            owed: BTreeMap::new(),
             outbox: Vec::new(),
+            unsaved: Vec::new(),
+            unsaved_attempts: 0,
+            unsaved_next_at: Instant::now(),
             limits: Limits::default(),
             stats: ManagerStats::default(),
         }
@@ -289,7 +352,9 @@ impl<S: EventSink> DeliveryManager<S> {
                         at: Position::Serial(s),
                     })
                 })
-                .filter(|c| src.caps().replay || matches!(c.at, Position::Serial(_)));
+                // A serial is a place in the service's log. A replaying source
+                // cannot resume there, so it is caught up like a first open.
+                .filter(|c| src.caps().replay != matches!(c.at, Position::Serial(_)));
             match src.subscribe(Filter::wave(wave), since.clone(), self.tx.clone()) {
                 Ok(sub) => {
                     self.subs.insert((i, sub), wave.to_string());
@@ -299,7 +364,11 @@ impl<S: EventSink> DeliveryManager<S> {
                     // open), so items written before the subscription are
                     // not missed.
                     if since.is_none() || !src.caps().replay {
-                        out.extend(self.catch_up(i, wave)?);
+                        let (got, failed) = self.catch_up(i, wave);
+                        if let Some(e) = failed {
+                            return Err(e);
+                        }
+                        out.extend(got);
                     }
                 }
                 Err(TransportError::Unsupported(_)) => return Ok(None),
@@ -348,10 +417,44 @@ impl<S: EventSink> DeliveryManager<S> {
                     out.extend(d);
                     // A standby has no cursor of its own: fill in from the store.
                     if self.sources[i].caps().history {
-                        out.extend(self.catch_up(i, &wave).unwrap_or_default());
+                        out.extend(self.catch_up(i, &wave).0);
                     }
                 }
             }
+        }
+        out.extend(self.fetch_owed());
+        out
+    }
+
+    /// Repeats the failed history requests that are due.
+    fn fetch_owed(&mut self) -> Vec<Delivery> {
+        let now = Instant::now();
+        let due: Vec<(SourceId, WaveRef)> = self
+            .owed
+            .iter()
+            .filter(|(_, o)| o.next_at <= now)
+            .map(|(k, _)| k.clone())
+            .collect();
+        let mut out = Vec::new();
+        for (source, wave) in due {
+            let Some(i) = self.index(&source) else {
+                continue;
+            };
+            if self.open(i) && self.carries(i, &wave) {
+                out.extend(self.resync(i, &wave));
+            }
+        }
+        out
+    }
+
+    /// Catches up, and reports `Resynced` once nothing is owed.
+    fn resync(&mut self, i: usize, wave: &str) -> Vec<Delivery> {
+        let (mut out, failed) = self.catch_up(i, wave);
+        if failed.is_none() {
+            out.push(Delivery::Resynced {
+                source: self.sources[i].id(),
+                fetched: out.len(),
+            });
         }
         out
     }
@@ -374,7 +477,8 @@ impl<S: EventSink> DeliveryManager<S> {
     /// Handles signals for up to `timeout`, returning what each did. Returns
     /// after the first batch of signals arrives, or at the timeout.
     pub fn poll(&mut self, timeout: Duration) -> Vec<Delivery> {
-        let mut out = self.maintain();
+        let mut out = self.save_again();
+        out.extend(self.maintain());
         let first = match self.rx.recv_timeout(timeout) {
             Ok(t) => t,
             Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => return out,
@@ -384,6 +488,82 @@ impl<S: EventSink> DeliveryManager<S> {
             out.extend(self.handle(t));
         }
         out
+    }
+
+    /// Keeps a failed write and reports it.
+    fn keep(&mut self, w: Unsaved, e: &StoreError) -> Delivery {
+        if self.unsaved.is_empty() {
+            self.unsaved_attempts = 0;
+            self.unsaved_next_at = Instant::now() + Duration::from_millis(RETRY_BASE_MS);
+        }
+        let (Unsaved::Item { source, .. } | Unsaved::Removal { source, .. }) = &w;
+        let source = source.clone();
+        // One entry per item: the latest copy replaces an earlier one.
+        if let Unsaved::Item { item, .. } = &w {
+            let key = item.key();
+            self.unsaved
+                .retain(|u| !matches!(u, Unsaved::Item { item, .. } if item.key() == key));
+        }
+        self.unsaved.push(w);
+        Delivery::Unsaved {
+            source,
+            error: e.to_string(),
+        }
+    }
+
+    /// Writes the kept items again when they are due.
+    fn save_again(&mut self) -> Vec<Delivery> {
+        if self.unsaved.is_empty() || Instant::now() < self.unsaved_next_at {
+            return Vec::new();
+        }
+        let attempts = self.unsaved_attempts + 1;
+        let mut out = Vec::new();
+        for w in std::mem::take(&mut self.unsaved) {
+            out.extend(match w {
+                Unsaved::Item {
+                    item,
+                    source,
+                    received,
+                } => self.store(item, &source, received),
+                Unsaved::Removal {
+                    wave,
+                    target,
+                    source,
+                } => Some(self.remove(wave, target, source)),
+            });
+        }
+        out.retain(|d| !matches!(d, Delivery::Unsaved { .. }));
+        self.unsaved_attempts = attempts;
+        let delay = (RETRY_BASE_MS << attempts.min(16)).min(RETRY_MAX_MS);
+        self.unsaved_next_at = Instant::now() + Duration::from_millis(delay);
+        out
+    }
+
+    fn remove(&mut self, wave: WaveRef, target: ItemRef, source: SourceId) -> Delivery {
+        // A repeated deletion replaces any pending attempt. A successful
+        // retry must only produce one removal.
+        self.unsaved.retain(|u| {
+            !matches!(u, Unsaved::Removal { wave: w, target: t, .. }
+                if w.eq_ignore_ascii_case(&wave) && t == &target)
+        });
+        // A deleted drop must not be written by a later try.
+        if let ItemRef::LegacyDrop(id) = &target {
+            self.unsaved.retain(|u| {
+                !matches!(u, Unsaved::Item { item: Envelope::Legacy(d), .. }
+                    if d.id.eq_ignore_ascii_case(id))
+            });
+        }
+        match self.sink.remove(&wave, &target) {
+            Ok(()) => Delivery::Removed { wave, target },
+            Err(e) => self.keep(
+                Unsaved::Removal {
+                    wave,
+                    target,
+                    source,
+                },
+                &e,
+            ),
+        }
     }
 
     fn store(
@@ -431,13 +611,32 @@ impl<S: EventSink> DeliveryManager<S> {
                 }
             }
         }
+        let changed = known.as_ref().is_none_or(|k| {
+            matches!(e, Envelope::Legacy(_))
+                && self.seen.get(k).is_some_and(|s| s.fingerprint != fp)
+        });
+        if changed {
+            // An item counts as seen only once it is saved.
+            if let Err(err) = self.sink.put(&e) {
+                let w = Unsaved::Item {
+                    item: e,
+                    source: source.clone(),
+                    received,
+                };
+                return Some(self.keep(w, &err));
+            }
+        }
+        // The latest observation supersedes any failed write for this key,
+        // even when the stored copy already matches it.
+        self.unsaved.retain(
+            |u| !matches!(u, Unsaved::Item { item, .. } if item.key().as_ref() == Some(&key)),
+        );
         match known {
             Some(k) => {
                 let seen = self.seen.entry(k.clone()).or_default();
                 seen.sources.insert(source.clone());
-                if seen.fingerprint != fp && matches!(e, Envelope::Legacy(_)) {
+                if changed {
                     seen.fingerprint = fp;
-                    self.sink.put(&e);
                     self.stats.updated += 1;
                     Some(Delivery::Updated {
                         key: k,
@@ -457,7 +656,6 @@ impl<S: EventSink> DeliveryManager<S> {
                     s.sources.insert(source.clone());
                     s.fingerprint = fp;
                 }
-                self.sink.put(&e);
                 match received {
                     Some(received) => {
                         self.stats.new += 1;
@@ -524,24 +722,10 @@ impl<S: EventSink> DeliveryManager<S> {
                 let Some(wave) = self.subs.get(&(i, sub)).cloned() else {
                     return Vec::new();
                 };
-                match self.catch_up(i, &wave) {
-                    Ok(mut v) => {
-                        let fetched = v.len();
-                        v.push(Delivery::Resynced {
-                            source: t.source,
-                            fetched,
-                        });
-                        v
-                    }
-                    Err(_) => vec![Delivery::Resynced {
-                        source: t.source,
-                        fetched: 0,
-                    }],
-                }
+                self.resync(i, &wave)
             }
             Signal::Deleted { wave, target } => {
-                self.sink.remove(&wave, &target);
-                vec![Delivery::Removed { wave, target }]
+                vec![self.remove(wave, target, t.source)]
             }
             other => vec![Delivery::Passed(other)],
         }
@@ -575,33 +759,82 @@ impl<S: EventSink> DeliveryManager<S> {
         }
     }
 
-    /// Fetches everything after the resume point, page by page.
-    fn catch_up(&mut self, i: usize, wave: &str) -> Result<Vec<Delivery>, TransportError> {
-        let src = self.sources[i].clone();
-        let mut page = match self.resume_point(i, wave) {
-            Some(p) => Keyset::After(p),
-            None => Keyset::Latest,
+    /// Fetches everything after the resume point, or from the request that
+    /// failed before. What was stored is returned even when a page fails.
+    fn catch_up(&mut self, i: usize, wave: &str) -> (Vec<Delivery>, Option<TransportError>) {
+        let slot = (self.sources[i].id(), wave.to_ascii_lowercase());
+        let page = match (self.owed.get(&slot), self.resume_point(i, wave)) {
+            (Some(o), _) => o.page.clone(),
+            (None, Some(p)) => Keyset::After(p),
+            (None, None) => Keyset::Latest,
         };
+        let (out, failed) = self.pull(i, wave, page, None);
+        match failed {
+            Some((page, e)) => {
+                // This run began at the owed page, so the new one replaces it.
+                let attempts = self.owed.remove(&slot).map_or(0, |o| o.attempts);
+                self.owe(slot, page, attempts, &e);
+                (out, Some(e))
+            }
+            None => {
+                self.owed.remove(&slot);
+                (out, None)
+            }
+        }
+    }
+
+    /// Records a failed request, unless the source has no such history.
+    fn owe(&mut self, slot: (SourceId, WaveRef), page: Keyset, attempts: u32, e: &TransportError) {
+        if matches!(e, TransportError::Unsupported(_)) {
+            return;
+        }
+        let delay = (RETRY_BASE_MS << attempts.min(16)).min(RETRY_MAX_MS);
+        let page = match self.owed.remove(&slot) {
+            Some(o) => earlier(o.page, page),
+            None => page,
+        };
+        self.owed.insert(
+            slot,
+            Owed {
+                page,
+                attempts: attempts + 1,
+                next_at: Instant::now() + Duration::from_millis(delay),
+            },
+        );
+    }
+
+    /// Stores history page by page, up to the end or until the store holds
+    /// `until`. A failure comes back with the request that failed.
+    fn pull(
+        &mut self,
+        i: usize,
+        wave: &str,
+        mut page: Keyset,
+        until: Option<i64>,
+    ) -> (Vec<Delivery>, Option<(Keyset, TransportError)>) {
+        let src = self.sources[i].clone();
         let mut out = Vec::new();
         for _ in 0..1000 {
             let p = match src.history(&wave.to_string(), page.clone(), 200) {
+                Ok(p) => p,
                 // The store's position is in another source's terms (a legacy
                 // serial on a relay, say): start from this source's newest.
                 Err(TransportError::Unsupported(_)) if page != Keyset::Latest => {
                     page = Keyset::Latest;
                     continue;
                 }
-                r => r?,
+                Err(e) => return (out, Some((page, e))),
             };
             for item in p.items {
                 out.extend(self.store(item, &src.id(), None));
             }
+            let done = until.is_some_and(|s| self.sink.holds_legacy_serial(&wave.to_string(), s));
             match p.next {
-                Some(n @ Keyset::After(_)) => page = n,
+                Some(n @ Keyset::After(_)) if !done => page = n,
                 _ => break,
             }
         }
-        Ok(out)
+        (out, None)
     }
 
     fn repair(&mut self, i: usize, wave: &str, hint: &GapHint) -> Vec<Delivery> {
@@ -629,22 +862,12 @@ impl<S: EventSink> DeliveryManager<S> {
                 None,
             ),
         };
-        let src = self.sources[i].clone();
-        let mut out = Vec::new();
-        let mut page = Keyset::After(from);
-        for _ in 0..1000 {
-            let Ok(p) = src.history(&wave.to_string(), page, 200) else {
-                break;
-            };
-            for item in p.items {
-                out.extend(self.store(item, &src.id(), None));
-            }
-            let done =
-                must_hold.is_some_and(|s| self.sink.holds_legacy_serial(&wave.to_string(), s));
-            match p.next {
-                Some(n @ Keyset::After(_)) if !done => page = n,
-                _ => break,
-            }
+        let (mut out, failed) = self.pull(i, wave, Keyset::After(from), must_hold);
+        if let Some((page, e)) = failed {
+            let slot = (self.sources[i].id(), wave.to_ascii_lowercase());
+            let attempts = self.owed.get(&slot).map_or(0, |o| o.attempts);
+            self.owe(slot, page, attempts, &e);
+            return out;
         }
         let fetched = out
             .iter()
@@ -659,12 +882,24 @@ impl<S: EventSink> DeliveryManager<S> {
 
     /// Queues a signed event for publishing; returns its outbox index.
     pub fn publish(&mut self, event: SignedEvent, now_ms: u64) -> usize {
-        self.outbox.push(OutboxEntry {
-            event,
-            state: OutboxState::Pending {
+        let mut accounts = self
+            .sources
+            .iter()
+            .filter(|s| s.caps().publish_v1)
+            .filter_map(|s| s.posting_account());
+        let account = accounts.next();
+        let state = if accounts.any(|a| Some(&a) != account.as_ref()) {
+            OutboxState::Failed("publishing sources use different accounts".into())
+        } else {
+            OutboxState::Pending {
                 attempts: 0,
                 next_at_ms: now_ms,
-            },
+            }
+        };
+        self.outbox.push(OutboxEntry {
+            account,
+            event,
+            state,
         });
         self.outbox.len() - 1
     }
@@ -707,14 +942,16 @@ impl<S: EventSink> DeliveryManager<S> {
                 settled.push(idx);
                 continue;
             }
-            let mut last_error = String::new();
+            let mut last_error = None;
+            let mut waiting_for_account = false;
             let mut done = None;
             for &i in &homes {
                 let src = self.sources[i].clone();
                 if !src.caps().publish_v1 {
                     continue;
                 }
-                match src.publish(&event) {
+                let account = self.outbox[idx].account.as_deref();
+                match src.publish_for(account, &event) {
                     Ok(ack) => match &ack.status {
                         PublishStatus::Accepted | PublishStatus::Duplicate => {
                             self.alias(&event.id, &ack.receipts);
@@ -729,10 +966,11 @@ impl<S: EventSink> DeliveryManager<S> {
                             break;
                         }
                         PublishStatus::Deferred | PublishStatus::Held => {
-                            last_error = format!("{:?}", ack.status);
+                            last_error = Some(format!("{:?}", ack.status));
                         }
                     },
-                    Err(e) => last_error = e.to_string(),
+                    Err(TransportError::AccountChanged) => waiting_for_account = true,
+                    Err(e) => last_error = Some(e.to_string()),
                 }
             }
             let state = match done {
@@ -740,9 +978,12 @@ impl<S: EventSink> DeliveryManager<S> {
                     self.stats.published += 1;
                     s
                 }
+                // Waiting for a sign-in costs no attempt. A real failure on
+                // another home still counts and backs off normally.
+                None if waiting_for_account && last_error.is_none() => continue,
                 None if attempts + 1 >= RETRY_ATTEMPTS => OutboxState::Stalled {
                     attempts: attempts + 1,
-                    last_error,
+                    last_error: last_error.unwrap_or_default(),
                 },
                 None => {
                     self.stats.publish_retries += 1;

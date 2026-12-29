@@ -27,7 +27,7 @@ Direct registry dependencies use exact versions. Commit the workspace lockfile a
 | `mls-wasm` | vendor | mls | Shared web message implementation |
 | `num-bigint` | 0.4.8 | content | Arweave signature verification |
 | `ring` | 0.17.14 | signer | Arweave test signing |
-| `rusqlite` | 0.41.1 | content, core, e2ee | SQLite storage |
+| `rusqlite` | 0.41.1 | content, core, e2ee, transport (test) | SQLite storage |
 | `serde` | 1.0.230 | codec, core, e2ee, events, signer, transport | Serialize wire records |
 | `serde_json` | 1.0.157 | cli, codec, content, core, e2ee, events, mls, serve, signer, transport | Parse and encode JSON |
 | `sha2` | 0.11.1 | codec, content, core, e2ee | SHA-256 digests |

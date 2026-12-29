@@ -23,6 +23,12 @@ sequenceDiagram
 
 The create response can also arrive first. Sometimes the connection fails before either confirmation arrives. For a retry, preserve the exact body and identifier. Generating a fresh identifier makes the second request look like a new action.
 
+An expired sign-in (`401`) keeps the post for a later retry. A success response that cannot be read does the same while the request carries its identifier.
+
+Use [`enqueue_for`](../crates/core/src/outbox.rs) with the active API when queuing an HTTP post. The store saves an account identifier alongside the pending request in the same transaction. The HTTP adapter checks the deployment, wallet and role before each write. A renewed sign-in for the same account can resume the post. After an account switch, return to the original account to retry. An older row without an account binding stays local. Check whether the service accepted it before resubmitting.
+
+The signed event queue also records the account at submission. Waiting for the original account consumes no retry attempts. The existing age limit for signing still applies. Sources that use different posting accounts cannot share a submission. The adapter checks the account against the same sign-in it uses to send. A source that relies only on the event signature can still deliver it. A custom adapter with changeable credentials must check the queued account when it selects credentials for the write.
+
 The server has a role in this guarantee. The client supports older services that reject the identifier and can fall back to requests that omit it. On that path, the service cannot use `client_drop_id` to recognize a retry. A timeout leaves the outcome uncertain.
 
 The [action state machine](../crates/core/src/lifecycle/mod.rs) calls server acceptance `submitted` and displays it as **Posted**. This describes the service's response. It says nothing about which readers have received the drop.
@@ -38,13 +44,19 @@ Serial numbers span Waves. Suppose your local copy covers a Wave up to serial 10
 
 A [syncer](../crates/core/src/sync.rs) starts with the newest page. It uses `FIND_NEWER` above the newest covered range to catch up and `FIND_OLDER` below the oldest range to backfill. When two ranges leave a gap, the repair pass fetches pages between them. A range describes the surviving drops returned for that Wave. A missing integer in the global sequence is insufficient evidence of a missing drop.
 
+When live sync reconnects, it also reads one page ending at the previous high serial. This catches recent edits even after a burst of new posts. For up to four missing drops, it checks each ID. A 404 or 410 removes the cached revision and allows a later page to bring it back. A deletion event still removes the drop permanently. Changes farther back in history can remain unseen until that history is read again.
+
 `Report.gaps_repaired` counts repair attempts. The syncer increments it before checking whether the number of ranges decreased. If the number stays the same, the call returns successfully with a gap still present. For example, a reply containing only serial 103 can extend the lower range to 103 while leaving 105 separate. Read [`Store::coverage`](../crates/core/src/store.rs) to determine which intervals actually joined.
+
+[`LiveSync`](../crates/core/src/live.rs) treats a pushed drop without `prev_serial_no` as the next one only after a complete catch-up. If a catch-up or a fetch fails, or a drop frame cannot be read, the next such drop runs a catch-up before the known range grows.
 
 ## Delivery from several sources
 
 Client currently has two [transport adapters](../crates/transport/src/ports.rs). The [6529 adapter](../crates/transport/src/legacy.rs) reads service records through REST and WebSocket. The [relay adapter](../crates/transport/src/relay.rs) exchanges signed events using the client-relay protocol (CRP) over WebSocket. Neither implements the [peer and mailbox protocols proposed for 6529](https://github.com/6529-Collections/6529-p2p/blob/main/docs/6529-integration.md).
 
-The [delivery manager](../crates/transport/src/manager.rs) keeps a cursor per source and Wave. It can resume a stream at that source's position. If a source reports a gap, requests a resync or cannot replay from the cursor, the manager turns to history. A cursor from one relay has no meaning at a different relay.
+The [delivery manager](../crates/transport/src/manager.rs) keeps a cursor per source and Wave. It can resume a stream at that source's position. If a source reports a gap, requests a resync or cannot replay from the cursor, the manager turns to history. If a history request fails, the manager repeats it from the same place, after a delay that grows from 1 to 30 seconds. Newer posts that arrive in the meantime do not move that starting point. A cursor from one relay has no meaning at a different relay.
+
+If the store cannot save an item or a deletion, the manager keeps it in memory and tries again after a delay that grows from 1 to 30 seconds. A restart loses these waiting writes.
 
 The manager recognizes a signed event by its ID and a service drop by its ID and revision. A receipt can link an event to the service drop it produced. Even when several relays agree on the contents of an event, Client checks the author’s signature and the grant for the signing device.
 

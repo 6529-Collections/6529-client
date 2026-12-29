@@ -351,7 +351,8 @@ pub fn post_text(
     wave: &str,
     text: &str,
 ) -> Result<String, String> {
-    let row = outbox::enqueue(
+    let row = outbox::enqueue_for(
+        api,
         store,
         &NewPost {
             wave_id: wave.into(),

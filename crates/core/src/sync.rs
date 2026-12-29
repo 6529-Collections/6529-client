@@ -144,6 +144,48 @@ impl<'a> Syncer<'a> {
         }
     }
 
+    /// Revisit one page at the old watermark. Edits do not advance the
+    /// serial and a burst of new posts can fill the entire newest page.
+    pub(crate) fn refresh_recent(
+        &self,
+        store: &mut Store,
+        wave: &str,
+        top: i64,
+    ) -> Result<usize, SyncError> {
+        if top <= 0 {
+            return Ok(0);
+        }
+        let serial = top.saturating_add(1);
+        let cached = store.page(wave, Some(serial), self.page_size)?;
+        let page = self.api.wave_drops(
+            wave,
+            Page::Older {
+                serial,
+                limit: self.page_size,
+            },
+        )?;
+        let mut inserted = self.take(store, wave, &page)?.inserted;
+        // A page omission can mean filtering or a short response. Bound the
+        // extra requests even if the service returns an empty page.
+        for old in cached
+            .iter()
+            .filter(|old| !page.iter().any(|d| d.id == old.id))
+            .take(4)
+        {
+            match self.api.drop_by_id(&old.id) {
+                Ok(d) if d.id == old.id && d.wave_id == wave && d.serial_no == old.serial_no => {
+                    inserted += self.take(store, wave, &[d])?.inserted;
+                }
+                Err(ApiError::Http {
+                    status: 404 | 410, ..
+                }) => store.evict_revision(old)?,
+                // No reliable answer. Keep the copy until a later refresh.
+                _ => {}
+            }
+        }
+        Ok(inserted)
+    }
+
     /// `FIND_NEWER` pages from `from` until a short page, or until `until`.
     fn newer_from(
         &self,
@@ -275,7 +317,10 @@ pub(crate) mod tests {
         pub serial: Mutex<i64>,
         pub calls: Mutex<usize>,
         pub created: Mutex<Vec<serde_json::Value>>,
+        pub account: Mutex<Option<String>>,
         pub fail_next_create: Mutex<Option<ApiError>>,
+        pub fail_next_drops: Mutex<Option<ApiError>>,
+        pub fail_next_lookup: Mutex<Option<ApiError>>,
         /// Behave like a server before R11-5 (no client_drop_id).
         pub no_client_drop_id: Mutex<bool>,
     }
@@ -324,8 +369,15 @@ pub(crate) mod tests {
     }
 
     impl Api for FakeApi {
+        fn posting_account(&self) -> Option<String> {
+            self.account.lock().unwrap().clone()
+        }
+
         fn wave_drops(&self, wave_id: &str, page: Page) -> Result<Vec<DropRecord>, ApiError> {
             *self.calls.lock().unwrap() += 1;
+            if let Some(e) = self.fail_next_drops.lock().unwrap().take() {
+                return Err(e);
+            }
             let all = self.of(wave_id);
             Ok(match page {
                 Page::Newest { limit } => all.into_iter().rev().take(limit as usize).collect(),
@@ -341,6 +393,22 @@ pub(crate) mod tests {
                     .take(limit as usize)
                     .collect(),
             })
+        }
+
+        fn drop_by_id(&self, id: &str) -> Result<DropRecord, ApiError> {
+            if let Some(e) = self.fail_next_lookup.lock().unwrap().take() {
+                return Err(e);
+            }
+            self.drops
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|d| d.id == id)
+                .cloned()
+                .ok_or(ApiError::Http {
+                    status: 404,
+                    body: String::new(),
+                })
         }
 
         fn create_drop(&self, request: &serde_json::Value) -> Result<DropRecord, ApiError> {
