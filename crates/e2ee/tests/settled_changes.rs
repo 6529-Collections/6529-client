@@ -172,6 +172,22 @@ fn a_pruned_own_delete_leaves_no_text() {
     assert!(!records(&path, &s.keys, "alice").contains(SECRET));
 }
 
+#[test]
+fn a_pruned_tail_delete_needs_no_later_traffic_to_erase_the_snapshot() {
+    let mut s = scene();
+    s.a1.engine.remove(&s.g, &s.id).unwrap();
+    s.w.ds
+        .state
+        .lock()
+        .unwrap()
+        .groups
+        .prune_nth_last(&s.g, LogItemType::Message, 0);
+    s.a1.engine.sync().unwrap();
+    let path = s.a1.path.clone();
+    drop(s.a1);
+    assert!(!records(&path, &s.keys, "alice").contains(SECRET));
+}
+
 /// a1's own next edit stays hidden on a1 too.
 #[test]
 fn a_pruned_own_edit_does_not_hide_the_next_own_edit() {
