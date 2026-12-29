@@ -279,6 +279,25 @@ fn an_object_whose_purge_failed_is_not_served() {
 }
 
 #[test]
+fn a_failed_purge_does_not_take_a_copy_stored_later_under_another_id() {
+    let dir = Dir::new("purge-shared");
+    let (mut c, _) = open(&dir, CacheCaps::DESKTOP);
+    let v = object(1, 10);
+    c.put(&v, &meta(CacheClass::Followed)).unwrap();
+    let path = make_unremovable(&dir, &c, v.content_id());
+    assert!(c.purge(v.content_id(), PurgeReason::Tombstone).is_err());
+    std::fs::remove_dir(&path).unwrap();
+
+    let by_sha = verify_sha256(*Cid::raw_of(v.as_bytes()).digest(), v.as_bytes().to_vec()).unwrap();
+    c.put(&by_sha, &meta(CacheClass::OwnUpload)).unwrap();
+    assert_eq!(c.get(v.content_id()).unwrap(), None);
+    assert_eq!(
+        c.get(by_sha.content_id()).unwrap().unwrap().as_bytes(),
+        v.as_bytes()
+    );
+}
+
+#[test]
 fn an_object_that_cannot_be_removed_does_not_stop_eviction() {
     let dir = Dir::new("evict-skip");
     let (mut c, t) = open(&dir, SMALL);

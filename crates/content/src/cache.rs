@@ -356,10 +356,14 @@ impl ContentCache {
             }
             Err(e) => return Err(io_err(e)),
         };
-        if crate::hex(&sha256(&bytes)) != row.sha256 || bytes.len() as u64 != row.size {
+        let damaged = crate::hex(&sha256(&bytes)) != row.sha256;
+        if damaged || bytes.len() as u64 != row.size {
             // If the file cannot be removed, the next `put` replaces it.
             let _ = self.delete_row(&key, &row.sha256);
-            let _ = std::fs::remove_file(&path);
+            // An intact file may belong to another id, so it is left alone.
+            if damaged {
+                let _ = std::fs::remove_file(&path);
+            }
             return Ok(None);
         }
         self.db
