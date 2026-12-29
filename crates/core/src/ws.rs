@@ -384,6 +384,10 @@ impl WsTransport {
         let in_place =
             open && self.reauth_deadline.is_none() && same && session::usable(&token, now_s);
         self.opts.token = Some(token);
+        if !same {
+            // Frames already read belong to the previous identity.
+            self.queue.clear();
+        }
         if in_place {
             let auth = serde_json::json!({
                 "type": "AUTHENTICATE",
@@ -635,6 +639,39 @@ impl Transport for WsTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two frames arrive together; the host reads one, then takes `next`.
+    fn after_a_burst(next: &str) -> Inbound {
+        let (url, _seen, push) = server();
+        let opts = WsOptions::new(&url, Some(tok("0xabc", "r", 1)), Purpose::App);
+        let mut t = WsTransport::connect(opts).unwrap();
+        for g in ["0x01", "0x02"] {
+            push.send(format!(
+                r#"{{"type":"E2EE_WELCOME","data":{{"group":"{g}"}}}}"#
+            ))
+            .unwrap();
+            // The server sends one frame per wake-up. Let each arrive, so the
+            // client reads both at once.
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        assert!(matches!(
+            t.next(Duration::from_secs(2)),
+            Ok(Some(Inbound::E2ee(_)))
+        ));
+        assert_eq!(t.queue.len(), 1);
+        t.reauthenticate(tok(next, "r", 2));
+        t.next(Duration::from_secs(5)).unwrap().unwrap()
+    }
+
+    #[test]
+    fn frames_for_the_previous_account_are_dropped_on_a_switch() {
+        assert_eq!(after_a_burst("0xdef"), Inbound::Reconnected);
+    }
+
+    #[test]
+    fn a_rotated_token_keeps_frames_already_read() {
+        assert!(matches!(after_a_burst("0xabc"), Inbound::E2ee(_)));
+    }
 
     #[test]
     fn urls_carry_capabilities_never_the_token() {
