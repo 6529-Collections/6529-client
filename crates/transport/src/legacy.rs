@@ -289,6 +289,10 @@ impl LegacyAdapter {
             }
             Ok(_) => Ok(None),
             Err(e) if e.retryable() => Err(Err(TransportError::Network(e.to_string()))),
+            // An expired sign-in says nothing about the event itself.
+            Err(e @ ApiError::Http { status: 401, .. }) => {
+                Err(Err(TransportError::Network(e.to_string())))
+            }
             Err(ApiError::Http { status, body }) => Err(Ok(PublishAck {
                 event_id: String::new(),
                 status: PublishStatus::Rejected(format!(

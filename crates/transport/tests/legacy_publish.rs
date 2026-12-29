@@ -5,8 +5,10 @@ use client_core::api::{Api, ApiError, DropRecord, Nonce, Page, Session};
 use client_core::transport::{Inbound, Transport as FrameSource};
 use client_events::verify::SignedEvent;
 use client_transport::legacy::{LegacyAdapter, LegacyRest, LegacySocket};
+use client_transport::manager::{DeliveryManager, OutboxState};
 use client_transport::model::{PublishStatus, Receipt, TransportError};
 use client_transport::ports::Transport;
+use client_transport::sink::MemorySink;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -186,4 +188,37 @@ fn refusals_and_failures() {
         a.publish(&event(2, &[], Some("{}"))),
         Err(TransportError::Unsupported(_))
     ));
+}
+
+#[test]
+fn an_expired_sign_in_keeps_the_event_for_a_retry() {
+    let rest = Arc::new(Recorder::default());
+    let a = LegacyAdapter::start("legacy:test".into(), rest.clone(), Box::new(Idle));
+    let mut m = DeliveryManager::new(
+        vec![Arc::new(a) as Arc<dyn Transport>],
+        None,
+        MemorySink::default(),
+    );
+    *rest.answer.lock().unwrap() = Some(ApiError::Http {
+        status: 401,
+        body: "expired".into(),
+    });
+    let post = event(1, &[], Some(r#"{"parts":[{"content":"keep me"}]}"#));
+    let idx = m.publish(post, 10);
+    assert!(m.pump_outbox(10).is_empty(), "a 401 is not final");
+    let Some(OutboxState::Pending {
+        attempts: 1,
+        next_at_ms,
+    }) = m.outbox_state(idx).cloned()
+    else {
+        panic!("{:?}", m.outbox_state(idx));
+    };
+    assert_eq!(m.pump_outbox(next_at_ms), vec![idx]);
+    assert!(matches!(
+        m.outbox_state(idx),
+        Some(OutboxState::Sent { .. })
+    ));
+    let calls = rest.calls.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0], calls[1], "the retry sends the same request");
 }
