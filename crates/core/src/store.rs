@@ -224,6 +224,16 @@ impl Store {
         Ok(stats)
     }
 
+    /// Forget only the revision we checked. A later page may show it again
+    /// if the reader regains access. Only a deletion event is permanent.
+    pub(crate) fn evict_revision(&mut self, d: &DropRecord) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM drops WHERE wave_id=?1 AND id=?2 AND serial_no=?3 AND updated_at IS ?4",
+            params![d.wave_id, d.id, d.serial_no, d.updated_at],
+        )?;
+        Ok(())
+    }
+
     /// Removes drops and tombstones their ids.
     pub fn remove(&mut self, wave_id: &str, ids: &[String]) -> Result<usize> {
         let tx = self.conn.transaction()?;

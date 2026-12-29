@@ -84,9 +84,13 @@ impl<'a> LiveSync<'a> {
     /// Catches up and repairs every gap.
     pub fn resync(&mut self, store: &mut Store) -> Result<Effect, SyncError> {
         self.behind = true;
+        let previous = store.coverage(&self.wave)?.last().map(|r| r.1);
         let mut r = self.syncer.catch_up(store, &self.wave)?;
         let g = self.syncer.repair_gaps(store, &self.wave)?;
         r.inserted += g.inserted;
+        if let Some(top) = previous {
+            r.inserted += self.syncer.refresh_recent(store, &self.wave, top)?;
+        }
         self.behind = false;
         self.stats.resyncs += 1;
         Ok(Effect::Resynced {
@@ -248,6 +252,47 @@ mod tests {
     }
 
     #[test]
+    fn reconnect_refreshes_recent_edits_and_checks_missing_drops_by_id() {
+        let api = FakeApi::default();
+        api.add("w", 10);
+        let mut store = Store::open_in_memory().unwrap();
+        let mut live = LiveSync::new(&api, "w");
+        live.resync(&mut store).unwrap();
+        {
+            let mut drops = api.drops.lock().unwrap();
+            drops[0].content = "edited".into();
+            drops[0].updated_at = Some(100_000);
+            drops.remove(1);
+        }
+        // New posts must not push the old window out of reach.
+        api.add("w", 205);
+        *api.fail_next_lookup.lock().unwrap() = Some(ApiError::Network("offline".into()));
+        live.handle(&mut store, &Inbound::Reconnected).unwrap();
+        assert_eq!(store.get("w", "w-1").unwrap().unwrap().content, "edited");
+        assert!(store.get("w", "w-2").unwrap().is_some());
+        assert_eq!(store.count("w").unwrap(), 215);
+        // A missing page entry alone never removes a post.
+        assert!(api.fail_next_lookup.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_missing_drop_leaves_the_cache_without_a_permanent_tombstone() {
+        let api = FakeApi::default();
+        api.add("w", 10);
+        let mut store = Store::open_in_memory().unwrap();
+        let mut live = LiveSync::new(&api, "w");
+        live.resync(&mut store).unwrap();
+        let hidden = api.drops.lock().unwrap().remove(1);
+        api.add("w", 3);
+        live.handle(&mut store, &Inbound::ResyncRequired).unwrap();
+        assert_eq!(store.count("w").unwrap(), 12);
+        assert!(store.get("w", &hidden.id).unwrap().is_none());
+        api.drops.lock().unwrap().push(hidden);
+        live.handle(&mut store, &Inbound::Reconnected).unwrap();
+        assert!(store.get("w", "w-2").unwrap().is_some());
+    }
+
+    #[test]
     fn prev_serial_reveals_and_repairs_a_gap() {
         let api = FakeApi::default();
         api.add("w", 10);
@@ -313,8 +358,8 @@ mod tests {
 
     #[test]
     fn a_failed_reference_fetch_is_caught_up() {
-        next_drop_fetches_what_was_missed(|_, live, store, serial_no| {
-            // The fake API has no `drop_by_id`, so the fetch fails.
+        next_drop_fetches_what_was_missed(|api, live, store, serial_no| {
+            *api.fail_next_lookup.lock().unwrap() = Some(ApiError::Network("down".into()));
             let ev = Inbound::DropRef {
                 wave_id: "w".into(),
                 drop_id: format!("w-{serial_no}"),
