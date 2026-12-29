@@ -314,9 +314,7 @@ impl LegacyAdapter {
                 Ok(DropRecord::from_api(&wave, &v).ok())
             }
             Ok(_) => Ok(None),
-            Err(ApiError::AccountChanged) => {
-                Err(Err(TransportError::Unsupported("posting account changed")))
-            }
+            Err(ApiError::AccountChanged) => Err(Err(TransportError::AccountChanged)),
             Err(e) if e.retryable() => Err(Err(TransportError::Network(e.to_string()))),
             // An expired sign-in says nothing about the event itself.
             Err(e @ ApiError::Http { status: 401, .. }) => {

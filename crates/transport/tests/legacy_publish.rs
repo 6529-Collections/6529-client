@@ -242,10 +242,14 @@ fn an_expired_sign_in_keeps_the_event_for_a_retry() {
         panic!("{:?}", m.outbox_state(idx));
     };
     *rest.account.lock().unwrap() = Some("other".into());
-    assert!(m.pump_outbox(next_at_ms).is_empty());
+    let waiting = m.outbox_state(idx).cloned();
+    for n in 0..10 {
+        assert!(m.pump_outbox(next_at_ms + n * 30_000).is_empty());
+        assert_eq!(m.outbox_state(idx), waiting.as_ref());
+    }
     assert_eq!(rest.calls.lock().unwrap().len(), 1);
     *rest.account.lock().unwrap() = Some("first".into());
-    assert_eq!(m.pump_outbox(next_at_ms + 10_000), vec![idx]);
+    assert_eq!(m.pump_outbox(next_at_ms + 300_000), vec![idx]);
     assert!(matches!(
         m.outbox_state(idx),
         Some(OutboxState::Sent { .. })

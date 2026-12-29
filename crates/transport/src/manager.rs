@@ -942,7 +942,8 @@ impl<S: EventSink> DeliveryManager<S> {
                 settled.push(idx);
                 continue;
             }
-            let mut last_error = String::new();
+            let mut last_error = None;
+            let mut waiting_for_account = false;
             let mut done = None;
             for &i in &homes {
                 let src = self.sources[i].clone();
@@ -965,10 +966,11 @@ impl<S: EventSink> DeliveryManager<S> {
                             break;
                         }
                         PublishStatus::Deferred | PublishStatus::Held => {
-                            last_error = format!("{:?}", ack.status);
+                            last_error = Some(format!("{:?}", ack.status));
                         }
                     },
-                    Err(e) => last_error = e.to_string(),
+                    Err(TransportError::AccountChanged) => waiting_for_account = true,
+                    Err(e) => last_error = Some(e.to_string()),
                 }
             }
             let state = match done {
@@ -976,9 +978,12 @@ impl<S: EventSink> DeliveryManager<S> {
                     self.stats.published += 1;
                     s
                 }
+                // Waiting for a sign-in costs no attempt. A real failure on
+                // another home still counts and backs off normally.
+                None if waiting_for_account && last_error.is_none() => continue,
                 None if attempts + 1 >= RETRY_ATTEMPTS => OutboxState::Stalled {
                     attempts: attempts + 1,
-                    last_error,
+                    last_error: last_error.unwrap_or_default(),
                 },
                 None => {
                     self.stats.publish_retries += 1;

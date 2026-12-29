@@ -27,7 +27,7 @@ An expired sign-in (`401`) keeps the post for a later retry. A success response 
 
 Use [`enqueue_for`](../crates/core/src/outbox.rs) with the active API when queuing an HTTP post. The store saves an account identifier alongside the pending request in the same transaction. The HTTP adapter checks the deployment, wallet and role before each write. A renewed sign-in for the same account can resume the post. After an account switch, return to the original account to retry. An older row without an account binding stays local. Check whether the service accepted it before resubmitting.
 
-The signed event queue also records the account at submission. Sources that use different posting accounts cannot share a submission. The adapter checks the account against the same sign-in it uses to send. A source that relies only on the event signature can still deliver it. A custom adapter with changeable credentials must check the queued account when it selects credentials for the write.
+The signed event queue also records the account at submission. Waiting for the original account consumes no retry attempts. The existing age limit for signing still applies. Sources that use different posting accounts cannot share a submission. The adapter checks the account against the same sign-in it uses to send. A source that relies only on the event signature can still deliver it. A custom adapter with changeable credentials must check the queued account when it selects credentials for the write.
 
 The server has a role in this guarantee. The client supports older services that reject the identifier and can fall back to requests that omit it. On that path, the service cannot use `client_drop_id` to recognize a retry. A timeout leaves the outcome uncertain.
 

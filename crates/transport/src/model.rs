@@ -336,6 +336,8 @@ pub struct PublishAck {
 /// A transport failure.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TransportError {
+    /// No write was attempted. Wait for the submitting account.
+    AccountChanged,
     /// This transport does not do that (see [`TransportCaps`]).
     Unsupported(&'static str),
     /// No answer, or a retryable answer: try again or elsewhere.
@@ -355,6 +357,7 @@ impl TransportError {
 impl std::fmt::Display for TransportError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            TransportError::AccountChanged => write!(f, "posting account changed"),
             TransportError::Unsupported(what) => write!(f, "unsupported: {what}"),
             TransportError::Network(e) => write!(f, "network: {e}"),
             TransportError::Closed(e) => write!(f, "closed: {e}"),
