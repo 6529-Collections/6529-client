@@ -30,6 +30,8 @@ pub struct BackupState {
     delay_list: bool,
     /// Return a stale listing from just before another device compacted.
     pub stale_seq: Option<u64>,
+    /// Omit the last entry from one listing that starts at the beginning.
+    pub lag_once: bool,
     /// Serve chunks in this seq order instead (a server reordering them).
     pub swap: Option<(u64, u64)>,
     /// The next compaction fails as if the network were down.
@@ -297,12 +299,15 @@ impl E2eeBackupApi for FakeBackupApi {
             Some(g) if g.profile == self.profile => g,
             _ => return Err(not_found()),
         };
-        let all: Vec<ApiBackupChunk> = g
+        let mut all: Vec<ApiBackupChunk> = g
             .chunks
             .values()
             .map(|(_, m)| m.clone())
             .filter(|m| m.seq > after)
             .collect();
+        if after == 0 && std::mem::take(&mut s.lag_once) {
+            all.pop();
+        }
         let items: Vec<ApiBackupChunk> = all.iter().take(limit as usize).cloned().collect();
         Ok(ApiBackupChunkPage {
             next_after_seq: if all.len() > limit as usize {

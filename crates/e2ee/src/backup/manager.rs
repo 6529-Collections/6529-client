@@ -454,15 +454,20 @@ impl BackupManager {
             // before. The chain is read first: when that fails (a download
             // limit), backups go on in the old one, and the next try reads
             // on from there.
-            match self.read_server(engine) {
-                Ok(()) => {
+            let read = self.read_server(engine);
+            let current = self
+                .server
+                .as_ref()
+                .is_some_and(|s| s.read_to >= local.chain.seq);
+            match read {
+                Ok(()) if current => {
                     local.start_new_chain();
                     self.local = Some(local.clone());
                     self.save(engine)?;
                     again = true;
                 }
                 Err(BackupError::Replaced) => return Err(BackupError::Replaced),
-                Err(_) => {}
+                Ok(()) | Err(_) => {}
             }
         }
         let status = self
@@ -517,7 +522,15 @@ impl BackupManager {
             // can resume compaction after it has seen the whole chain.
             if !local.chain.restart || local.compact_through_seq.is_some() || local.known.is_empty()
             {
-                return Err(BackupError::Corrupt);
+                // Keep both chains until the listing catches up. The
+                // server counter distinguishes lag from an actual rollback.
+                let r = self.api.get_backup(&local.backup_id);
+                let backup = self.with_backup(engine, r)?;
+                return Err(if backup.next_seq <= local.chain.seq {
+                    BackupError::Corrupt
+                } else {
+                    BackupError::Failed
+                });
             }
             local.chain.restart = false;
             local.group_prints = std::mem::take(&mut local.known.groups);

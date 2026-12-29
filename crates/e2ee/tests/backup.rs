@@ -367,6 +367,22 @@ fn a_new_chain_whose_compaction_failed_is_finished_later() {
 }
 
 #[test]
+fn a_delayed_listing_during_a_rewrite_keeps_both_chains_for_retry() {
+    let mut x = shared();
+    x.s.server.report_chunk_count("alice", 1000);
+    x.s.server.state.lock().unwrap().fail_compact_once = true;
+    assert!(x.m2.backup_now(&mut x.a2.engine).is_err());
+    let before = x.s.server.chunk_count("alice");
+    x.m2 = BackupManager::new(Box::new(x.s.server.client("alice")));
+    x.s.server.state.lock().unwrap().lag_once = true;
+    assert_eq!(x.m2.backup_now(&mut x.a2.engine), Err(BackupError::Failed));
+    assert_eq!(x.s.server.chunk_count("alice"), before);
+    x.m2.backup_now(&mut x.a2.engine).unwrap();
+    assert_eq!(x.s.server.chunk_count("alice"), 1);
+    x.assert_complete();
+}
+
+#[test]
 fn a_new_chain_keeps_a_chunk_that_arrives_during_the_upload() {
     let mut x = shared();
     // The connection drops as a2 starts the new chain.
