@@ -23,6 +23,8 @@ sequenceDiagram
 
 The create response can also arrive first. Sometimes the connection fails before either confirmation arrives. For a retry, preserve the exact body and identifier. Generating a fresh identifier makes the second request look like a new action.
 
+An expired sign-in (`401`) keeps the post for a later retry. A success response that cannot be read does the same while the request carries its identifier.
+
 The server has a role in this guarantee. The client supports older services that reject the identifier and can fall back to requests that omit it. On that path, the service cannot use `client_drop_id` to recognize a retry. A timeout leaves the outcome uncertain.
 
 The [action state machine](../crates/core/src/lifecycle/mod.rs) calls server acceptance `submitted` and displays it as **Posted**. This describes the service's response. It says nothing about which readers have received the drop.
