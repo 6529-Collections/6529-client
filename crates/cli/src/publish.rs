@@ -1,5 +1,6 @@
 //! `c6529 publish`: publishes a file content-addressed, then fetches it back
-//! through the verified fetch path and compares (R17 C1 follow-up).
+//! through the verified fetch path and compares (R17 C1 follow-up). For IPFS
+//! the fetch happens only with `--gateway`.
 //!
 //! ```text
 //! c6529 publish <file> --to ipfs [--kubo-api http://127.0.0.1:5001] [--kubo-mode add|import]
