@@ -89,6 +89,12 @@ pub enum ContentError {
     Blob(&'static str),
     /// A signature did not verify, or was not by the expected signer.
     BadSignature(&'static str),
+    /// A signed Arweave transaction was sent, and it is not known whether the
+    /// node took it. Publishing again could make a second permanent copy.
+    PostUnsettled {
+        id: String,
+        reason: String,
+    },
 }
 
 impl std::fmt::Display for ContentError {
@@ -114,6 +120,10 @@ impl std::fmt::Display for ContentError {
             ContentError::Blocked(id) => write!(f, "blocked: {id}"),
             ContentError::Blob(code) => write!(f, "encrypted media: {code}"),
             ContentError::BadSignature(what) => write!(f, "bad signature: {what}"),
+            ContentError::PostUnsettled { id, reason } => write!(
+                f,
+                "arweave transaction {id} may have been posted, check it before publishing again: {reason}"
+            ),
         }
     }
 }

@@ -47,6 +47,14 @@ fn io(e: impl std::fmt::Display) -> ContentError {
     ContentError::Io(e.to_string())
 }
 
+/// Why a post failed.
+enum PostError {
+    /// The node answered that it does not take the transaction.
+    Refused(ContentError),
+    /// No answer, or one that does not tell whether the node took it.
+    Unknown(ContentError),
+}
+
 impl ArweaveGateway {
     pub fn new(base: &str) -> Result<ArweaveGateway, ContentError> {
         Ok(ArweaveGateway {
@@ -89,6 +97,35 @@ impl ArweaveGateway {
     /// (already received) count; any other answer, a redirect included, is
     /// an error with the node's reason.
     pub fn post_tx(&self, tx: &serde_json::Value) -> Result<(), ContentError> {
+        self.try_post(tx).map_err(|e| match e {
+            PostError::Refused(e) | PostError::Unknown(e) => e,
+        })
+    }
+
+    /// Posts `tx`, whose id is `id`. When it is unknown whether the node took
+    /// it, posts the same transaction once more, then asks for its status: a
+    /// second one, signed anew, could be a second permanent copy and fee.
+    fn post_settled(&self, id: &ArweaveTxId, tx: &serde_json::Value) -> Result<(), ContentError> {
+        match self.try_post(tx) {
+            Ok(()) => return Ok(()),
+            Err(PostError::Refused(e)) => return Err(e),
+            Err(PostError::Unknown(_)) => {}
+        }
+        // A refusal now does not mean the first post failed: a node may
+        // refuse a transaction that is already in a block.
+        let Err(PostError::Refused(e) | PostError::Unknown(e)) = self.try_post(tx) else {
+            return Ok(());
+        };
+        match self.confirmations(id) {
+            Ok(Some(_)) => Ok(()),
+            _ => Err(ContentError::PostUnsettled {
+                id: id.to_string(),
+                reason: e.to_string(),
+            }),
+        }
+    }
+
+    fn try_post(&self, tx: &serde_json::Value) -> Result<(), PostError> {
         let url = format!("{}/tx", self.base);
         let mut resp = self
             .agents
@@ -99,7 +136,7 @@ impl ArweaveGateway {
             .build()
             .header("Content-Type", "application/json")
             .send(tx.to_string().as_bytes())
-            .map_err(io)?;
+            .map_err(|e| PostError::Unknown(io(e)))?;
         let status = resp.status().as_u16();
         if status == 200 || status == 208 {
             return Ok(());
@@ -110,10 +147,14 @@ impl ArweaveGateway {
             .limit(4096)
             .read_to_string()
             .unwrap_or_default();
-        Err(ContentError::Io(format!(
-            "POST /tx refused with {status}: {}",
-            reason.trim()
-        )))
+        let e = ContentError::Io(format!("POST /tx refused with {status}: {}", reason.trim()));
+        // A gateway's own failure (a 504, say) does not tell what the node
+        // behind it did.
+        Err(if status >= 500 {
+            PostError::Unknown(e)
+        } else {
+            PostError::Refused(e)
+        })
     }
 
     /// Confirmations of a transaction (`GET /tx/{id}/status`): `Some(n)`
@@ -192,7 +233,8 @@ pub struct PublishedArweave {
 /// Builds a data transaction for `data`, has `signer` sign it, verifies the
 /// signed transaction here (id, RSA-PSS, `data_root`) and posts it to
 /// `gateway` with the data inline. `private` content is refused except on
-/// arlocal.
+/// arlocal. After [`ContentError::PostUnsettled`], look the transaction up
+/// before publishing again.
 pub fn publish_arweave(
     data: &[u8],
     tags: &[(&str, &str)],
@@ -235,7 +277,7 @@ pub fn publish_arweave(
     let inline = header.inline_data.take();
     let verified = verify_header(&id, header, None)?;
     crate::arweave::verify_data(&verified, inline.unwrap_or_default())?;
-    gateway.post_tx(&signed)?;
+    gateway.post_settled(&id, &signed)?;
     Ok(PublishedArweave {
         id,
         size: data.len() as u64,
