@@ -319,6 +319,15 @@ fn a_purge_that_fails_still_blocks_and_can_be_retried() {
         assert!(c.purge(v.content_id(), why).is_err());
         let blocks = why == PurgeReason::Label;
         assert_eq!(c.is_blocked(v.content_id()).unwrap(), blocks);
+        if blocks {
+            assert!(matches!(
+                c.get(v.content_id()),
+                Err(ContentError::Blocked(_))
+            ));
+        } else {
+            assert_eq!(c.get(v.content_id()).unwrap(), None);
+            assert!(c.entry(v.content_id()).unwrap().is_some());
+        }
 
         // After a restart, with a removable file again, the retry removes it.
         drop(c);

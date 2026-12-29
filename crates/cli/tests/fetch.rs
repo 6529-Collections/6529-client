@@ -131,14 +131,38 @@ fn a_cached_object_over_the_size_limit_is_refused() {
 }
 
 #[test]
-fn a_cached_object_is_reported_as_json() {
-    let out = Profile::filled("json").fetch(&["--json", "1"]);
-    let text = stdout(&out);
-    let v: Value = serde_json::from_str(text.lines().next().unwrap())
-        .unwrap_or_else(|e| panic!("{e}: {text}"));
-    assert_eq!(v["ok"], true);
-    assert_eq!(v["source"], "cache");
-    assert_eq!(v["bytes"], 70_000);
+fn fresh_and_cached_objects_each_produce_one_json_record() {
+    let p = Profile::new("json");
+    for cached in [false, true] {
+        let out = p.fetch(&["--json", "1"]);
+        assert!(out.status.success(), "{}", stderr(&out));
+        let text = stdout(&out);
+        assert_eq!(text.lines().count(), 1, "{text}");
+        let v: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}"));
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["source"] == "cache", cached);
+        assert_eq!(v["bytes"], 70_000);
+    }
+}
+
+#[test]
+fn an_owner_check_still_refuses_a_blocked_object_before_fetching() {
+    use client_content::fetch::ContentUri;
+    use client_content::{CacheCaps, ContentCache, ContentId, PurgeReason};
+
+    let p = Profile::filled("owner-blocked");
+    let uri = format!("ar://{}", header()["id"].as_str().unwrap());
+    let ContentUri::Arweave(id) = ContentUri::parse(&uri).unwrap() else {
+        unreachable!()
+    };
+    let mut c = ContentCache::open(&p.dir, CacheCaps::DESKTOP).unwrap();
+    c.purge(&ContentId::Arweave(id), PurgeReason::Label)
+        .unwrap();
+    drop(c);
+    // If the client asks the gateway first, it will report the wrong signer.
+    let out = p.fetch(&["--arweave-owner", OTHER_OWNER]);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("blocked:"), "{}", stderr(&out));
 }
 
 #[test]

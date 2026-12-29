@@ -360,7 +360,8 @@ impl ContentCache {
             return Ok(None);
         };
         if row.verified_by == PURGE_PENDING {
-            self.delete_row(&key, &row.sha256)?;
+            // A failed unlink leaves the marker in place for the next retry.
+            let _ = self.delete_row(&key, &row.sha256);
             return Ok(None);
         }
         let path = self.object_path(&row.sha256);
