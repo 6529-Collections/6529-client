@@ -44,7 +44,7 @@ A [syncer](../crates/core/src/sync.rs) starts with the newest page. It uses `FIN
 
 Client currently has two [transport adapters](../crates/transport/src/ports.rs). The [6529 adapter](../crates/transport/src/legacy.rs) reads service records through REST and WebSocket. The [relay adapter](../crates/transport/src/relay.rs) exchanges signed events using the client-relay protocol (CRP) over WebSocket. Neither implements the [peer and mailbox protocols proposed for 6529](https://github.com/6529-Collections/6529-p2p/blob/main/docs/6529-integration.md).
 
-The [delivery manager](../crates/transport/src/manager.rs) keeps a cursor per source and Wave. It can resume a stream at that source's position. If a source reports a gap, requests a resync or cannot replay from the cursor, the manager turns to history. A cursor from one relay has no meaning at a different relay.
+The [delivery manager](../crates/transport/src/manager.rs) keeps a cursor per source and Wave. It can resume a stream at that source's position. If a source reports a gap, requests a resync or cannot replay from the cursor, the manager turns to history. A cursor from one relay has no meaning at a different relay. If the store cannot save an item or a deletion, the manager keeps it in memory and tries again after a delay that grows from 1 to 30 seconds. A restart loses these waiting writes.
 
 The manager recognizes a signed event by its ID and a service drop by its ID and revision. A receipt can link an event to the service drop it produced. Even when several relays agree on the contents of an event, Client checks the author’s signature and the grant for the signing device.
 
