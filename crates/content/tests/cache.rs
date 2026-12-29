@@ -333,6 +333,26 @@ fn a_purge_that_fails_still_blocks_and_can_be_retried() {
 }
 
 #[test]
+fn a_failed_purge_hides_an_empty_object_after_restart() {
+    let dir = Dir::new("purge-empty");
+    let (mut c, _) = open(&dir, CacheCaps::DESKTOP);
+    let v = object(1, 0);
+    c.put(&v, &meta(CacheClass::Followed)).unwrap();
+    assert!(c.get(v.content_id()).unwrap().is_some());
+    let path = make_unremovable(&dir, &c, v.content_id());
+    assert!(c.purge(v.content_id(), PurgeReason::Tombstone).is_err());
+    drop(c);
+
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::write(&path, v.as_bytes()).unwrap();
+    let (mut c, _) = open(&dir, CacheCaps::DESKTOP);
+    assert_eq!(c.get(v.content_id()).unwrap(), None);
+    assert!(!path.exists());
+    c.put(&v, &meta(CacheClass::Followed)).unwrap();
+    assert!(c.get(v.content_id()).unwrap().is_some());
+}
+
+#[test]
 fn an_object_whose_purge_failed_is_not_served() {
     let dir = Dir::new("purge-unserved");
     let (mut c, _) = open(&dir, CacheCaps::DESKTOP);

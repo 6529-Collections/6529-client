@@ -28,6 +28,10 @@ use crate::verify::{ContentId, VerifiedBy, VerifiedBytes};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::{Path, PathBuf};
 
+// Only a successful put can replace this marker with a verification method.
+// Keep the actual length for accounting, including legitimate empty objects.
+const PURGE_PENDING: &str = "purge-pending";
+
 /// The index's format version, stored in the database.
 pub const CACHE_FORMAT: &str = "content-cache-v1";
 
@@ -355,6 +359,10 @@ impl ContentCache {
         let Some(row) = self.entry_by_key(&key)? else {
             return Ok(None);
         };
+        if row.verified_by == PURGE_PENDING {
+            self.delete_row(&key, &row.sha256)?;
+            return Ok(None);
+        }
         let path = self.object_path(&row.sha256);
         let bytes = match std::fs::read(&path) {
             Ok(b) => b,
@@ -530,10 +538,12 @@ impl ContentCache {
                 .map_err(db_err)?;
         }
         if let Some(row) = self.entry_by_key(&key)? {
-            // If the file cannot be removed, its row stays for a retry. A
-            // size that does not match keeps `get` from serving it.
+            // Invalidate the verification before attempting to unlink the file.
             self.db
-                .execute("UPDATE content SET size = 0 WHERE id = ?1", [&key])
+                .execute(
+                    "UPDATE content SET verified_by = ?2 WHERE id = ?1",
+                    params![key, PURGE_PENDING],
+                )
                 .map_err(db_err)?;
             self.delete_row(&key, &row.sha256)?;
         }
