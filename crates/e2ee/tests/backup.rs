@@ -391,6 +391,24 @@ fn a_new_chain_keeps_a_chunk_that_arrives_during_the_upload() {
 }
 
 #[test]
+fn compaction_waits_for_a_listed_chunk_that_cannot_be_downloaded() {
+    let mut x = shared();
+    x.m2.backup_now(&mut x.a2.engine).unwrap();
+    x.s.server.report_chunk_count("alice", 1000);
+    // The second chunk has history only the first device saw. List it
+    // normally but return a missing chunk when the second device asks.
+    x.s.server.state.lock().unwrap().swap = Some((2, 9999));
+    x.a2.engine.send(&x.s.g, "three", &[], None).unwrap();
+    x.m2.backup_now(&mut x.a2.engine).unwrap();
+    assert!(x.s.server.chunk_count("alice") > 1);
+    x.s.server.state.lock().unwrap().swap = None;
+    x.a2.engine.send(&x.s.g, "four", &[], None).unwrap();
+    x.m2.backup_now(&mut x.a2.engine).unwrap();
+    assert_eq!(x.s.server.chunk_count("alice"), 1);
+    x.assert_restores(&["four", "from a2", "one, edited", "only a1", "three", "two"]);
+}
+
+#[test]
 fn a_download_limit_delays_a_new_chain_but_not_the_backup() {
     let mut x = shared();
     x.m2.backup_now(&mut x.a2.engine).unwrap();

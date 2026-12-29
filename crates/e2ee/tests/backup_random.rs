@@ -524,14 +524,9 @@ fn a_restore_gives_what_synced_devices_backed_up() {
     run_seeds(true);
 }
 
-/// A device that is behind can still upload its older copy over a newer one.
-/// Of seeds 1 to 72, three fail for this reason. They also failed before a
-/// new chain kept the history of other devices:
-///
-/// - 3 and 38: a deleted message comes back.
-/// - 51: an edited message goes back to its older text.
+/// Seeds 3 and 38 cover a deletion and seed 51 covers an edit followed
+/// by an upload from a device that still has the original text.
 #[test]
-#[ignore = "some seeds fail: a device that is behind uploads older copies"]
 fn a_restore_gives_what_devices_that_may_be_behind_backed_up() {
     run_seeds(false);
 }

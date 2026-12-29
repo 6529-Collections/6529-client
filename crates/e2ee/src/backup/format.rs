@@ -159,9 +159,15 @@ pub fn decode_segment(json: &[u8]) -> Result<Segment, BackupError> {
     })
 }
 
-/// Later segments win: a record seen again is a newer version of it. The
-/// order is the verified chain order, so the server cannot bring an older
-/// version back.
+/// Deletion, decryption and the first edit each move a message forward.
+/// Compare these before chain order because a device can upload a stale
+/// copy after another device has backed up the change.
+pub(super) fn message_stage(m: &StoredMessage) -> (bool, bool, bool) {
+    (m.deleted, !m.undecryptable, m.edited_at.is_some())
+}
+
+/// Later segments win between copies at the same stage. Use the verified
+/// chain order, never the sender's clock.
 pub fn merge_segments(segments: &[Segment]) -> BackupHistory {
     let mut groups: BTreeMap<String, BackupGroup> = BTreeMap::new();
     let mut messages: BTreeMap<String, StoredMessage> = BTreeMap::new();
@@ -170,7 +176,13 @@ pub fn merge_segments(segments: &[Segment]) -> BackupHistory {
             groups.insert(g.g.to_ascii_lowercase(), g.clone());
         }
         for m in &s.messages {
-            messages.insert(message_key(&m.g, &m.id), m.clone());
+            let key = message_key(&m.g, &m.id);
+            if messages
+                .get(&key)
+                .is_none_or(|old| message_stage(m) >= message_stage(old))
+            {
+                messages.insert(key, m.clone());
+            }
         }
     }
     BackupHistory {

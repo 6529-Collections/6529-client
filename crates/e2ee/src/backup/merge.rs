@@ -3,6 +3,7 @@
 //! decides between versions, as in a restore, and never a sender's clock.
 
 use super::chain::ChainTip;
+use super::format::message_stage;
 use super::format::{BackupGroup, BackupHistory, Segment, fingerprint, message_json, message_key};
 use crate::records::{NoticeType, StoredMessage};
 use serde::{Deserialize, Serialize};
@@ -48,7 +49,7 @@ impl Prints {
     }
 }
 
-/// The server's chain as read so far: the last version of every record and
+/// The server's chain as read so far: the winning version of each record and
 /// the seq of the chunk it came in. Kept in memory while a new chain is
 /// written, so a later look reads only the chunks after `read_to`.
 pub(super) struct ServerCopy {
@@ -75,7 +76,14 @@ impl ServerCopy {
             self.groups.insert(group_key(&g), (seq, g));
         }
         for m in segment.messages {
-            self.messages.insert(message_key(&m.g, &m.id), (seq, m));
+            let key = message_key(&m.g, &m.id);
+            if self
+                .messages
+                .get(&key)
+                .is_none_or(|(_, old)| message_stage(&m) >= message_stage(old))
+            {
+                self.messages.insert(key, (seq, m));
+            }
         }
     }
 
@@ -123,7 +131,7 @@ impl ServerCopy {
                 &mut prints.messages,
                 message_print,
                 // Changes that are never undone, so no clock is needed.
-                |m| (m.deleted, !m.undecryptable, m.edited_at.is_some()),
+                message_stage,
                 collapsed,
             ),
         }

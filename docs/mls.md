@@ -50,7 +50,7 @@ flowchart TD
 
 The [backup manager](../crates/e2ee/src/backup/manager.rs) encrypts a snapshot of message history. Later runs append changes. The device uses the recovery code to decrypt the backup key. The restore path checks the sequence of chunks before importing history. A missing or reordered chunk breaks that sequence.
 
-Devices of one user share the chain. At 1000 chunks, a device writes the history again as a new chain and removes the old chunks. It reads the old chain first, so the new one keeps history that only another device had. When both hold a version of the same message, the device uses its own copy only if that copy changed since its last upload. If the download fails, the device keeps adding to the old chain and tries again on a later run.
+Devices of one user share the chain. At 1000 chunks, a device writes the history again as a new chain and removes the old chunks. It reads the old chain first, so the new one keeps history that only another device had. A restore or a rewrite keeps a deletion over a live copy, readable text over a placeholder and an edit over the original. Between two edits the later chunk wins. The device uses its own copy at the same stage only if it changed since the last upload. If the download fails, the device keeps adding to the old chain and tries again on a later run.
 
 The backup excludes live MLS state and device keys. A restored conversation stays read-only until the new device joins. The [backup tests](../crates/e2ee/tests/backup.rs) cover a successful restore followed by a reply, wrong recovery codes, reordered chunks, two devices extending the same backup and one of them starting a new chain.
 

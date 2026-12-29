@@ -530,8 +530,8 @@ impl BackupManager {
 
     /// Reads the server's chunks this device has not read yet. A new chain
     /// replaces them, and they may carry history from other devices that
-    /// this one never had. Chunks that do not link or decode are passed
-    /// over: a new chain is also how a broken one is repaired.
+    /// this one never had. Never compact past a failed download. The next
+    /// pass lists the chunks again in case another device compacted first.
     fn read_server(&mut self, engine: &mut Engine) -> Result<(), BackupError> {
         let local = self.local.clone().ok_or(BackupError::Replaced)?;
         let mut copy = self
@@ -559,25 +559,25 @@ impl BackupManager {
                 .api
                 .list_chunks(&local.backup_id, copy.read_to, LIST_PAGE);
             let page = self.with_backup(engine, r)?;
-            let before = copy.read_to;
             for item in &page.items {
                 if item.seq <= copy.read_to {
-                    continue;
+                    return Err(BackupError::Corrupt);
                 }
-                let data = self.chunk(engine, &local.backup_id, item.seq)?;
-                copy.read_to = item.seq;
-                let Some(data) = data else { continue };
-                if let Some((tip, json)) =
+                let data = self
+                    .chunk(engine, &local.backup_id, item.seq)?
+                    .ok_or(BackupError::Corrupt)?;
+                let (tip, json) =
                     link_chunk(&key, &local.backup_id, copy.tip, &data, LinkMode::Adopt)?
-                {
-                    copy.tip = Some(tip);
-                    if let Ok(segment) = decode_segment(&json) {
-                        copy.add(item.seq, segment);
-                    }
-                }
+                        .ok_or(BackupError::Corrupt)?;
+                copy.add(item.seq, decode_segment(&json)?);
+                copy.tip = Some(tip);
+                copy.read_to = item.seq;
             }
-            if page.next_after_seq.is_none() || copy.read_to == before {
+            if page.next_after_seq.is_none() {
                 return Ok(());
+            }
+            if page.items.is_empty() {
+                return Err(BackupError::Corrupt);
             }
         }
     }
