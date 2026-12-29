@@ -25,6 +25,10 @@ The create response can also arrive first. Sometimes the connection fails before
 
 An expired sign-in (`401`) keeps the post for a later retry. A success response that cannot be read does the same while the request carries its identifier.
 
+Use [`enqueue_for`](../crates/core/src/outbox.rs) with the active API when queuing an HTTP post. The store saves an account identifier alongside the pending request in the same transaction. The HTTP adapter checks the deployment, wallet and role before each write. A renewed sign-in for the same account can resume the post. After an account switch, return to the original account to retry. An older row without an account binding stays local. Check whether the service accepted it before resubmitting.
+
+The signed event queue also records the account at submission. Sources that use different posting accounts cannot share a submission. The adapter checks the account against the same sign-in it uses to send. A source that relies only on the event signature can still deliver it. A custom adapter with changeable credentials must check the queued account when it selects credentials for the write.
+
 The server has a role in this guarantee. The client supports older services that reject the identifier and can fall back to requests that omit it. On that path, the service cannot use `client_drop_id` to recognize a retry. A timeout leaves the outcome uncertain.
 
 The [action state machine](../crates/core/src/lifecycle/mod.rs) calls server acceptance `submitted` and displays it as **Posted**. This describes the service's response. It says nothing about which readers have received the drop.

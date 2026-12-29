@@ -16,11 +16,16 @@ type Call = (String, String, serde_json::Value);
 
 #[derive(Default)]
 struct Recorder {
+    account: Mutex<Option<String>>,
     calls: Mutex<Vec<Call>>,
     answer: Mutex<Option<ApiError>>,
 }
 
 impl Api for Recorder {
+    fn posting_account(&self) -> Option<String> {
+        self.account.lock().unwrap().clone()
+    }
+
     fn wave_drops(&self, _: &str, _: Page) -> Result<Vec<DropRecord>, ApiError> {
         Ok(Vec::new())
     }
@@ -191,6 +196,28 @@ fn refusals_and_failures() {
 }
 
 #[test]
+fn ambiguous_accounts_do_not_publish() {
+    let rests = [Arc::new(Recorder::default()), Arc::new(Recorder::default())];
+    let sources = rests
+        .iter()
+        .enumerate()
+        .map(|(i, rest)| {
+            *rest.account.lock().unwrap() = Some(i.to_string());
+            Arc::new(LegacyAdapter::start(
+                format!("legacy:{i}"),
+                rest.clone(),
+                Box::new(Idle),
+            )) as Arc<dyn Transport>
+        })
+        .collect();
+    let mut m = DeliveryManager::new(sources, None, MemorySink::default());
+    let idx = m.publish(event(1, &[], Some("{}")), 10);
+    assert!(matches!(m.outbox_state(idx), Some(OutboxState::Failed(_))));
+    m.pump_outbox(10);
+    assert!(rests.iter().all(|r| r.calls.lock().unwrap().is_empty()));
+}
+
+#[test]
 fn an_expired_sign_in_keeps_the_event_for_a_retry() {
     let rest = Arc::new(Recorder::default());
     let a = LegacyAdapter::start("legacy:test".into(), rest.clone(), Box::new(Idle));
@@ -203,6 +230,7 @@ fn an_expired_sign_in_keeps_the_event_for_a_retry() {
         status: 401,
         body: "expired".into(),
     });
+    *rest.account.lock().unwrap() = Some("first".into());
     let post = event(1, &[], Some(r#"{"parts":[{"content":"keep me"}]}"#));
     let idx = m.publish(post, 10);
     assert!(m.pump_outbox(10).is_empty(), "a 401 is not final");
@@ -213,7 +241,11 @@ fn an_expired_sign_in_keeps_the_event_for_a_retry() {
     else {
         panic!("{:?}", m.outbox_state(idx));
     };
-    assert_eq!(m.pump_outbox(next_at_ms), vec![idx]);
+    *rest.account.lock().unwrap() = Some("other".into());
+    assert!(m.pump_outbox(next_at_ms).is_empty());
+    assert_eq!(rest.calls.lock().unwrap().len(), 1);
+    *rest.account.lock().unwrap() = Some("first".into());
+    assert_eq!(m.pump_outbox(next_at_ms + 10_000), vec![idx]);
     assert!(matches!(
         m.outbox_state(idx),
         Some(OutboxState::Sent { .. })

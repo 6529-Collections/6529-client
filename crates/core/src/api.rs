@@ -28,6 +28,8 @@ impl Environment {
 /// An API failure.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ApiError {
+    /// A queued write belongs to a different sign-in.
+    AccountChanged,
     /// The server answered with an error status.
     Http { status: u16, body: String },
     /// No answer: connection, TLS or timeout.
@@ -42,7 +44,7 @@ impl ApiError {
         match self {
             ApiError::Network(_) => true,
             ApiError::Http { status, .. } => *status == 429 || *status >= 500,
-            ApiError::Decode(_) => false,
+            ApiError::Decode(_) | ApiError::AccountChanged => false,
         }
     }
 }
@@ -60,6 +62,7 @@ impl fmt::Display for ApiError {
             }
             ApiError::Network(e) => write!(f, "network: {e}"),
             ApiError::Decode(e) => write!(f, "decode: {e}"),
+            ApiError::AccountChanged => write!(f, "sign in with the account that queued this post"),
         }
     }
 }
@@ -230,6 +233,22 @@ pub trait Api: Send + Sync {
     fn wave_drops(&self, wave_id: &str, page: Page) -> Result<Vec<DropRecord>, ApiError>;
     /// Creates a drop; the request is the exact JSON body to send.
     fn create_drop(&self, request: &serde_json::Value) -> Result<DropRecord, ApiError>;
+    /// A stable, non-secret account identifier for queued writes. The default
+    /// is for fixed, account-independent adapters. A switchable adapter must
+    /// also check the account when it selects credentials for the request.
+    fn posting_account(&self) -> Option<String> {
+        None
+    }
+    fn create_drop_for(
+        &self,
+        account: Option<&str>,
+        request: &serde_json::Value,
+    ) -> Result<DropRecord, ApiError> {
+        if self.posting_account().as_deref() != account {
+            return Err(ApiError::AccountChanged);
+        }
+        self.create_drop(request)
+    }
     /// One drop by id (to resolve a `DROP_UPDATE_REF`).
     fn drop_by_id(&self, drop_id: &str) -> Result<DropRecord, ApiError> {
         let _ = drop_id;
@@ -414,6 +433,59 @@ impl HttpApi {
         }
     }
 
+    // Scope the local queue to this deployment, wallet and role. An opaque
+    // token can only resume its own writes. Never persist the token itself.
+    fn account_key(&self, token: Option<&str>) -> String {
+        use client_codec::{hex, sanctions::sha256};
+        let key = match token {
+            None => serde_json::json!([self.base, "anonymous"]),
+            Some(t) => match crate::session::claims(t) {
+                Some(c) if c.sub.as_ref().is_some_and(|s| !s.is_empty()) => {
+                    serde_json::json!([
+                        self.base,
+                        "wallet",
+                        c.sub.unwrap_or_default().to_lowercase(),
+                        c.role.unwrap_or_default().to_lowercase()
+                    ])
+                }
+                _ => serde_json::json!([self.base, "opaque", hex::encode(&sha256(t.as_bytes()))]),
+            },
+        };
+        hex::encode(&sha256(key.to_string().as_bytes()))
+    }
+
+    /// Use the same token snapshot for the account check and the HTTP request.
+    pub fn write_drop_for(
+        &self,
+        account: Option<&str>,
+        method: &str,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value, ApiError> {
+        let token = self
+            .token
+            .lock()
+            .map_err(|_| ApiError::AccountChanged)?
+            .clone();
+        if Some(self.account_key(token.as_deref()).as_str()) != account {
+            return Err(ApiError::AccountChanged);
+        }
+        let url = format!("{}{}", self.base, path);
+        let req = match method {
+            "POST" => self.agent.post(&url),
+            "DELETE" => self.agent.delete(&url).force_send_body(),
+            _ => return Err(ApiError::Decode("unsupported drop method".into())),
+        };
+        let mut req = self.headers(req, false);
+        if let Some(t) = token {
+            req = req.header("authorization", &format!("Bearer {t}"));
+        }
+        Self::read(
+            req.header("content-type", "application/json")
+                .send(body.to_string()),
+        )
+    }
+
     fn headers<B>(&self, mut req: ureq::RequestBuilder<B>, auth: bool) -> ureq::RequestBuilder<B> {
         req = req
             .header("accept", "application/json")
@@ -574,13 +646,26 @@ impl Api for HttpApi {
             .collect()
     }
 
+    fn posting_account(&self) -> Option<String> {
+        let token = self.token.lock().ok()?;
+        Some(self.account_key(token.as_deref()))
+    }
+
     fn create_drop(&self, request: &serde_json::Value) -> Result<DropRecord, ApiError> {
+        self.create_drop_for(self.posting_account().as_deref(), request)
+    }
+
+    fn create_drop_for(
+        &self,
+        account: Option<&str>,
+        request: &serde_json::Value,
+    ) -> Result<DropRecord, ApiError> {
         let wave = request
             .get("wave_id")
             .and_then(|w| w.as_str())
             .unwrap_or_default()
             .to_string();
-        let v = self.post("/drops", request, true)?;
+        let v = self.write_drop_for(account, "POST", "/drops", request)?;
         DropRecord::from_api(&wave, &v)
     }
 
@@ -637,6 +722,21 @@ impl Api for HttpApi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_write_rechecks_the_account_before_sending() {
+        let mut api = HttpApi::new(Environment::Staging, None, "test");
+        api.base = "http://127.0.0.1:0".into();
+        api.set_token(Some("fixture-a".into()));
+        let first = api.posting_account();
+        api.set_token(Some("fixture-b".into()));
+        for method in ["POST", "DELETE"] {
+            assert_eq!(
+                api.write_drop_for(first.as_deref(), method, "/drops", &serde_json::json!({})),
+                Err(ApiError::AccountChanged)
+            );
+        }
+    }
 
     #[test]
     fn reads_v2_and_v1_drops() {

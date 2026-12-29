@@ -460,6 +460,7 @@ fn from_core(e: CoreError) -> ApiError {
             }
         }
         CoreError::Network(_) => ApiError::new(0, None, "E2EE request failed (no answer)"),
+        CoreError::AccountChanged => ApiError::new(0, None, "E2EE account changed"),
         CoreError::Decode(_) => ApiError::new(0, None, "E2EE request failed (unreadable answer)"),
     }
 }

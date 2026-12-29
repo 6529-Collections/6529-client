@@ -125,6 +125,7 @@ pub enum OutboxState {
 
 #[derive(Clone, Debug)]
 struct OutboxEntry {
+    account: Option<String>,
     event: SignedEvent,
     state: OutboxState,
 }
@@ -881,12 +882,24 @@ impl<S: EventSink> DeliveryManager<S> {
 
     /// Queues a signed event for publishing; returns its outbox index.
     pub fn publish(&mut self, event: SignedEvent, now_ms: u64) -> usize {
-        self.outbox.push(OutboxEntry {
-            event,
-            state: OutboxState::Pending {
+        let mut accounts = self
+            .sources
+            .iter()
+            .filter(|s| s.caps().publish_v1)
+            .filter_map(|s| s.posting_account());
+        let account = accounts.next();
+        let state = if accounts.any(|a| Some(&a) != account.as_ref()) {
+            OutboxState::Failed("publishing sources use different accounts".into())
+        } else {
+            OutboxState::Pending {
                 attempts: 0,
                 next_at_ms: now_ms,
-            },
+            }
+        };
+        self.outbox.push(OutboxEntry {
+            account,
+            event,
+            state,
         });
         self.outbox.len() - 1
     }
@@ -936,7 +949,8 @@ impl<S: EventSink> DeliveryManager<S> {
                 if !src.caps().publish_v1 {
                     continue;
                 }
-                match src.publish(&event) {
+                let account = self.outbox[idx].account.as_deref();
+                match src.publish_for(account, &event) {
                     Ok(ack) => match &ack.status {
                         PublishStatus::Accepted | PublishStatus::Duplicate => {
                             self.alias(&event.id, &ack.receipts);

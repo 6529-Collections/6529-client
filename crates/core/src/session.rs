@@ -320,6 +320,24 @@ mod tests {
     }
 
     #[test]
+    fn posting_scope_survives_rotation_but_changes_with_the_account() {
+        use crate::api::{Api, Environment, HttpApi};
+        let api = HttpApi::new(Environment::Staging, None, "test");
+        let anonymous = api.posting_account();
+        let signed_in = |wallet: &str, role: &str, iat: i64| {
+            api.set_token(Some(token(
+                serde_json::json!({"sub":wallet,"role":role,"iat":iat}),
+            )));
+            api.posting_account()
+        };
+        let first = signed_in("alice", "r", 1);
+        assert_ne!(anonymous, first);
+        assert_eq!(first, signed_in("ALICE", "R", 2));
+        assert_ne!(first, signed_in("alice", "other", 2));
+        assert_ne!(first, signed_in("bob", "r", 2));
+    }
+
+    #[test]
     fn identity_is_the_wallet_and_role_as_on_the_web() {
         let a = token(serde_json::json!({"sub": "0xAbC", "role": "R-1", "iat": 1, "exp": 9}));
         let rotated =

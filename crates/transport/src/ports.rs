@@ -23,6 +23,21 @@ pub trait Transport: Send + Sync {
     /// Publishes a signed event. A refusal is an `Ok` with
     /// [`PublishStatus::Rejected`]; `Err` means the outcome is unknown.
     fn publish(&self, event: &SignedEvent) -> Result<PublishAck, TransportError>;
+    /// A relay that relies only on the event signature needs no account.
+    fn posting_account(&self) -> Option<String> {
+        None
+    }
+    /// A session-backed source must bind its write to the queued account.
+    fn publish_for(
+        &self,
+        _account: Option<&str>,
+        event: &SignedEvent,
+    ) -> Result<PublishAck, TransportError> {
+        if self.posting_account().is_some() {
+            return Err(TransportError::Unsupported("account-bound publishing"));
+        }
+        self.publish(event)
+    }
     /// Starts a subscription; its signals go to `to`, tagged with the
     /// returned id. `since` is a cursor this transport handed out earlier.
     fn subscribe(

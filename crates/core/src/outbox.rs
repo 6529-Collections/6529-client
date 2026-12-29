@@ -65,8 +65,28 @@ fn from_json(s: &str) -> Result<State, StoreError> {
     serde_json::from_str(s).map_err(|e| StoreError(format!("pending state: {e}")))
 }
 
-/// Stores a post as a pending send, in `sending`.
+/// Queue a post for a fixed adapter. Use [`enqueue_for`] for an account
+/// that can change. The HTTP adapter refuses unbound rows, including old ones.
 pub fn enqueue(store: &mut Store, post: &NewPost, now_ms: i64) -> Result<PendingRow, StoreError> {
+    queue(store, post, now_ms, None)
+}
+
+/// Bind a post to the account active at submission, before the first attempt.
+pub fn enqueue_for(
+    api: &dyn Api,
+    store: &mut Store,
+    post: &NewPost,
+    now_ms: i64,
+) -> Result<PendingRow, StoreError> {
+    queue(store, post, now_ms, api.posting_account().as_deref())
+}
+
+fn queue(
+    store: &mut Store,
+    post: &NewPost,
+    now_ms: i64,
+    account: Option<&str>,
+) -> Result<PendingRow, StoreError> {
     let client_drop_id = uuid_v4()?;
     let state = lifecycle::step(
         &lifecycle::create(Mode::Server),
@@ -85,7 +105,7 @@ pub fn enqueue(store: &mut Store, post: &NewPost, now_ms: i64) -> Result<Pending
         created_at: now_ms,
         server_drop_id: None,
     };
-    store.insert_pending(&row)?;
+    store.insert_pending_for(&row, account)?;
     Ok(row)
 }
 
@@ -127,6 +147,13 @@ pub fn send(
     if state.is_terminal() {
         return Ok(Sent::Nothing);
     }
+    let account = store.pending_account(client_id)?;
+    if account != api.posting_account() {
+        return Ok(Sent::RetryLater {
+            at: None,
+            error: ApiError::AccountChanged.to_string(),
+        });
+    }
     if state.kind() == "send-failed" {
         state = transition(store, &row, &state, Event::Retry)?;
     }
@@ -146,18 +173,18 @@ pub fn send(
     if store.server_lacks_client_drop_id {
         strip(store, &mut request)?;
     }
-    let mut result = api.create_drop(&request);
+    let mut result = api.create_drop_for(account.as_deref(), &request);
     if result.as_ref().is_err_and(rejects_client_drop_id) {
         note_server_lacks_client_drop_id(store);
         strip(store, &mut request)?;
-        result = api.create_drop(&request);
+        result = api.create_drop_for(account.as_deref(), &request);
     }
     // An expired sign-in (401) says nothing about the post itself. After an
     // unreadable success answer the server may hold the post, and only the
     // id lets a retry find it instead of posting twice.
     let has_id = request.get("client_drop_id").is_some();
     let try_again = |e: &ApiError| match e {
-        ApiError::Http { status: 401, .. } => true,
+        ApiError::AccountChanged | ApiError::Http { status: 401, .. } => true,
         ApiError::Decode(_) => has_id,
         e => e.retryable(),
     };
@@ -317,6 +344,49 @@ mod tests {
             api.created.lock().unwrap()[0]["client_drop_id"],
             row.client_drop_id
         );
+    }
+
+    #[test]
+    fn a_retry_after_restart_waits_for_the_original_account() {
+        let api = FakeApi::default();
+        let dir = std::env::temp_dir().join(uuid_v4().unwrap());
+        let path = dir.join("outbox.db");
+        let mut store = Store::open(&path).unwrap();
+        *api.account.lock().unwrap() = Some("first".into());
+        let row = enqueue_for(&api, &mut store, &post("mine"), 0).unwrap();
+        *api.fail_next_create.lock().unwrap() = Some(ApiError::Http {
+            status: 401,
+            body: String::new(),
+        });
+        assert!(matches!(
+            send(&api, &mut store, &row.client_id, 1).unwrap(),
+            Sent::RetryLater { .. }
+        ));
+        drop(store);
+
+        let mut store = Store::open(&path).unwrap();
+        let sent = api.created.lock().unwrap().len();
+        for account in [None, Some("other".into())] {
+            *api.account.lock().unwrap() = account;
+            assert!(matches!(
+                send(&api, &mut store, &row.client_id, 2).unwrap(),
+                Sent::RetryLater { at: None, .. }
+            ));
+            assert_eq!(api.created.lock().unwrap().len(), sent);
+        }
+        *api.account.lock().unwrap() = Some("first".into());
+        assert!(matches!(
+            send(&api, &mut store, &row.client_id, 3).unwrap(),
+            Sent::Posted(_)
+        ));
+        assert_eq!(store.pending_account(&row.client_id).unwrap(), None);
+        let old = enqueue(&mut store, &post("unbound"), 4).unwrap();
+        assert!(matches!(
+            send(&api, &mut store, &old.client_id, 5).unwrap(),
+            Sent::RetryLater { at: None, .. }
+        ));
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

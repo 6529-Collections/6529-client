@@ -317,6 +317,7 @@ pub(crate) mod tests {
         pub serial: Mutex<i64>,
         pub calls: Mutex<usize>,
         pub created: Mutex<Vec<serde_json::Value>>,
+        pub account: Mutex<Option<String>>,
         pub fail_next_create: Mutex<Option<ApiError>>,
         pub fail_next_drops: Mutex<Option<ApiError>>,
         pub fail_next_lookup: Mutex<Option<ApiError>>,
@@ -368,6 +369,10 @@ pub(crate) mod tests {
     }
 
     impl Api for FakeApi {
+        fn posting_account(&self) -> Option<String> {
+            self.account.lock().unwrap().clone()
+        }
+
         fn wave_drops(&self, wave_id: &str, page: Page) -> Result<Vec<DropRecord>, ApiError> {
             *self.calls.lock().unwrap() += 1;
             if let Some(e) = self.fail_next_drops.lock().unwrap().take() {
