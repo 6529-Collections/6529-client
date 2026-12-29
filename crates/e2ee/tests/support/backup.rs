@@ -25,6 +25,14 @@ pub struct BackupState {
     pub appends: u32,
     /// Serve chunks in this seq order instead (a server reordering them).
     pub swap: Option<(u64, u64)>,
+    /// The next compaction fails as if the network were down.
+    pub fail_compact_once: bool,
+    /// Appends that still work before one fails as if the network were down.
+    pub fail_append_after: Option<u32>,
+    /// Chunk downloads left before the server refuses them (a rate limit).
+    pub download_budget: Option<u32>,
+    /// A chunk taken off the server, stored just before the next append.
+    held: Option<(String, u64, (String, ApiBackupChunk))>,
 }
 
 #[derive(Clone)]
@@ -60,6 +68,30 @@ impl BackupServer {
             .filter(|g| g.profile == profile && g.backup.active)
             .map(|g| g.chunks.len())
             .sum()
+    }
+
+    /// Reports `n` chunks, to reach the compaction limit without them.
+    pub fn report_chunk_count(&self, profile: &str, n: u64) {
+        let mut s = self.state.lock().unwrap();
+        for g in s.generations.values_mut() {
+            if g.profile == profile && g.backup.active {
+                g.backup.chunk_count = n;
+            }
+        }
+    }
+
+    /// Makes the newest chunk arrive only while another device appends.
+    pub fn hold_newest(&self, profile: &str) {
+        let mut s = self.state.lock().unwrap();
+        let mut held = None;
+        for (id, g) in s.generations.iter_mut() {
+            if g.profile == profile && g.backup.active {
+                let (seq, chunk) = g.chunks.pop_last().expect("a chunk");
+                g.backup.next_seq = seq;
+                held = Some((id.clone(), seq, chunk));
+            }
+        }
+        s.held = held;
     }
 
     /// Every stored chunk's bytes, to check nothing is plaintext.
@@ -173,6 +205,19 @@ impl E2eeBackupApi for FakeBackupApi {
     ) -> ApiResult<ApiBackupChunk> {
         let now = self.now();
         let mut s = self.server.state.lock().unwrap();
+        match s.fail_append_after {
+            Some(0) => {
+                s.fail_append_after = None;
+                return Err(ApiError::new(0, None, "offline"));
+            }
+            Some(n) => s.fail_append_after = Some(n - 1),
+            None => {}
+        }
+        if let Some((held_id, seq, chunk)) = s.held.take() {
+            let g = s.generations.get_mut(&held_id).expect("its generation");
+            g.chunks.insert(seq, chunk);
+            g.backup.next_seq = seq + 1;
+        }
         let size = unb64(data, "data")
             .map_err(|_| err(400, "E2EE_BAD_REQUEST"))?
             .len();
@@ -229,7 +274,12 @@ impl E2eeBackupApi for FakeBackupApi {
     }
 
     fn get_chunk(&self, id: &str, seq: u64) -> ApiResult<ApiBackupChunkData> {
-        let s = self.server.state.lock().unwrap();
+        let mut s = self.server.state.lock().unwrap();
+        match s.download_budget {
+            Some(0) => return Err(err(429, "E2EE_RATE_LIMITED")),
+            Some(n) => s.download_budget = Some(n - 1),
+            None => {}
+        }
         let g = match s.generations.get(id) {
             Some(g) if g.profile == self.profile => g,
             _ => return Err(not_found()),
@@ -249,6 +299,9 @@ impl E2eeBackupApi for FakeBackupApi {
 
     fn compact(&self, id: &str, _device_key: &str, through: u64) -> ApiResult<ApiBackup> {
         let mut s = self.server.state.lock().unwrap();
+        if std::mem::take(&mut s.fail_compact_once) {
+            return Err(ApiError::new(0, None, "offline"));
+        }
         let g = match s.generations.get_mut(id) {
             Some(g) if g.profile == self.profile => g,
             _ => return Err(not_found()),
