@@ -297,6 +297,15 @@ impl Store {
         )?)
     }
 
+    /// How many drops are held after serial `lo`, up to and including `hi`.
+    pub(crate) fn count_between(&self, wave_id: &str, lo: i64, hi: i64) -> Result<i64> {
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*) FROM drops WHERE wave_id=?1 AND serial_no>?2 AND serial_no<=?3",
+            params![wave_id, lo, hi],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Serial ranges known complete, ascending.
     pub fn coverage(&self, wave_id: &str) -> Result<Vec<(i64, i64)>> {
         let mut stmt = self

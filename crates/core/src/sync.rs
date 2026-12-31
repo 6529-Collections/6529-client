@@ -151,9 +151,9 @@ impl<'a> Syncer<'a> {
         store: &mut Store,
         wave: &str,
         top: i64,
-    ) -> Result<usize, SyncError> {
+    ) -> Result<(usize, bool), SyncError> {
         if top <= 0 {
-            return Ok(0);
+            return Ok((0, true));
         }
         let serial = top.saturating_add(1);
         let cached = store.page(wave, Some(serial), self.page_size)?;
@@ -165,6 +165,7 @@ impl<'a> Syncer<'a> {
             },
         )?;
         let mut inserted = self.take(store, wave, &page)?.inserted;
+        let mut complete = true;
         // A page omission can mean filtering or a short response. Bound the
         // extra requests even if the service returns an empty page.
         for old in cached
@@ -180,10 +181,11 @@ impl<'a> Syncer<'a> {
                     status: 404 | 410, ..
                 }) => store.evict_revision(old)?,
                 // No reliable answer. Keep the copy until a later refresh.
+                Err(e) if e.retryable() => complete = false,
                 _ => {}
             }
         }
-        Ok(inserted)
+        Ok((inserted, complete))
     }
 
     /// `FIND_NEWER` pages from `from` until a short page, or until `until`.
@@ -325,6 +327,8 @@ pub(crate) mod tests {
         pub fail_next_lookup: Mutex<Option<ApiError>>,
         /// Pages of older drops fail: all, or the one before this serial.
         pub fail_older: Mutex<Option<(Option<i64>, Failure)>>,
+        /// How many of those have failed.
+        pub older_failed: Mutex<u32>,
         /// Behave like a server before R11-5 (no client_drop_id).
         pub no_client_drop_id: Mutex<bool>,
     }
@@ -386,6 +390,7 @@ pub(crate) mod tests {
                 (&page, *self.fail_older.lock().unwrap())
                 && only.is_none_or(|s| s == *serial)
             {
+                *self.older_failed.lock().unwrap() += 1;
                 return Err(e());
             }
             let all = self.of(wave_id);
