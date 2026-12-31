@@ -655,6 +655,9 @@ struct Server {
     fail_lookup: bool,
     /// Every lookup by ID is announced here and fails after this delay.
     broken_lookups: Option<(Duration, std::sync::mpsc::Sender<String>)>,
+    /// The next successful lookup reads its copy, reports that it runs and
+    /// answers only once it is released.
+    held_lookup: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
     drops: Vec<DropRecord>,
     serial: i64,
     sockets: Vec<Arc<Mutex<VecDeque<Inbound>>>>,
@@ -722,6 +725,13 @@ impl Api for FakeApi {
         }
         if std::mem::take(&mut s.fail_lookup) {
             return Err(ApiError::Network("offline".into()));
+        }
+        if let Some((started, release)) = s.held_lookup.take() {
+            let copy = s.drops.iter().find(|d| d.id == id).cloned().unwrap();
+            drop(s);
+            started.send(()).unwrap();
+            let _ = release.recv();
+            return Ok(copy);
         }
         s.drops
             .iter()
@@ -1105,6 +1115,79 @@ fn a_failed_send_to_the_last_receiver_stops_the_retries() {
 #[test]
 fn a_deletion_stops_the_retries() {
     no_retry_after(Stop::Deleted);
+}
+
+/// A retry has read the old copy when a newer edit or a deletion arrives.
+/// Its late answer must not reach the subscriber.
+fn a_late_answer(deleted: bool) {
+    let h = LegacyHarness::new();
+    let (tx, rx) = std::sync::mpsc::channel();
+    h.adapters[0]
+        .subscribe(Filter::wave(WAVE), None, tx)
+        .unwrap();
+    let wait = Duration::from_secs(5);
+    let d = h.api.0.lock().unwrap().create("old");
+    assert!(matches!(
+        rx.recv_timeout(wait).unwrap().signal,
+        Signal::LegacyDrop { .. }
+    ));
+    let (started_tx, started) = std::sync::mpsc::channel();
+    let (release, release_rx) = std::sync::mpsc::channel();
+    {
+        let mut s = h.api.0.lock().unwrap();
+        s.fail_lookup = true;
+        s.held_lookup = Some((started_tx, release_rx));
+    }
+    push_ref(&h, &d.id);
+    assert!(matches!(
+        rx.recv_timeout(wait).unwrap().signal,
+        Signal::Resync { .. }
+    ));
+    started.recv_timeout(wait).unwrap();
+
+    let event = if deleted {
+        Inbound::Deleted {
+            wave_id: WAVE.into(),
+            drop_id: d.id.clone(),
+        }
+    } else {
+        let mut json: serde_json::Value = serde_json::from_str(&d.json).unwrap();
+        json["parts"][0]["content"] = "newer".into();
+        json["updated_at"] = (now_ms() + 1).into();
+        Inbound::Drop {
+            wave_id: WAVE.into(),
+            drop: Box::new(DropRecord::from_api(WAVE, &json).unwrap()),
+            prev_serial: None,
+        }
+    };
+    h.api.0.lock().unwrap().sockets[0]
+        .lock()
+        .unwrap()
+        .push_back(event);
+    match rx.recv_timeout(wait).unwrap().signal {
+        Signal::Deleted { .. } => assert!(deleted),
+        Signal::LegacyDrop { drop, .. } => assert_eq!(drop.content, "newer"),
+        other => panic!("{other:?}"),
+    }
+    let before = h.adapters[0].stats().refs_fetched;
+    release.send(()).unwrap();
+    // The adapter has taken the answer once it counts the lookup.
+    let deadline = Instant::now() + wait;
+    while h.adapters[0].stats().refs_fetched == before {
+        assert!(Instant::now() < deadline, "the answer was never taken");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+}
+
+#[test]
+fn a_late_answer_does_not_replace_a_newer_edit() {
+    a_late_answer(false);
+}
+
+#[test]
+fn a_late_answer_does_not_bring_back_a_deleted_drop() {
+    a_late_answer(true);
 }
 
 #[test]
