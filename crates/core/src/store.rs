@@ -301,6 +301,15 @@ impl Store {
         )?)
     }
 
+    /// How many drops are held after serial `lo`, up to and including `hi`.
+    pub(crate) fn count_between(&self, wave_id: &str, lo: i64, hi: i64) -> Result<i64> {
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*) FROM drops WHERE wave_id=?1 AND serial_no>?2 AND serial_no<=?3",
+            params![wave_id, lo, hi],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Serial ranges known complete, ascending.
     pub fn coverage(&self, wave_id: &str) -> Result<Vec<(i64, i64)>> {
         let mut stmt = self
@@ -340,6 +349,34 @@ impl Store {
             )?;
         }
         tx.commit()?;
+        Ok(())
+    }
+
+    // Refresh points ---------------------------------------------------------
+
+    /// Serials at which a catch-up began, ascending. The page that ends at
+    /// each has to be read again, because edits do not advance the serial.
+    pub(crate) fn refresh_points(&self, wave_id: &str) -> Result<Vec<i64>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT CAST(value AS INTEGER) FROM meta WHERE key=?1 || value ORDER BY 1",
+        )?;
+        let rows = stmt.query_map([format!("refresh:{wave_id}:")], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub(crate) fn add_refresh_point(&mut self, wave_id: &str, serial: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO meta(key, value) VALUES(?1, ?2)",
+            [format!("refresh:{wave_id}:{serial}"), serial.to_string()],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn remove_refresh_point(&mut self, wave_id: &str, serial: i64) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM meta WHERE key=?1",
+            [format!("refresh:{wave_id}:{serial}")],
+        )?;
         Ok(())
     }
 
@@ -502,6 +539,20 @@ mod tests {
             client_drop_id: None,
             json: "{}".into(),
         }
+    }
+
+    #[test]
+    fn refresh_points_are_kept_per_wave() {
+        let mut s = Store::open_in_memory().unwrap();
+        for (wave, serial) in [("w", 100), ("w", 9), ("w", 9), ("w:1", 7), ("W", 5)] {
+            s.add_refresh_point(wave, serial).unwrap();
+        }
+        assert_eq!(s.refresh_points("w").unwrap(), [9, 100]);
+        s.remove_refresh_point("w", 9).unwrap();
+        assert_eq!(s.refresh_points("w").unwrap(), [100]);
+        assert_eq!(s.refresh_points("w:1").unwrap(), [7]);
+        assert_eq!(s.refresh_points("W").unwrap(), [5]);
+        assert_eq!(s.refresh_points("other").unwrap(), [0i64; 0]);
     }
 
     #[test]
