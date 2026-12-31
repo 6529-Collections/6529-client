@@ -310,6 +310,8 @@ pub(crate) mod tests {
     use crate::api::{Nonce, Session};
     use std::sync::Mutex;
 
+    type Failure = fn() -> ApiError;
+
     /// A fake 6529.io: drops of several waves under one global serial counter.
     #[derive(Default)]
     pub struct FakeApi {
@@ -321,6 +323,8 @@ pub(crate) mod tests {
         pub fail_next_create: Mutex<Option<ApiError>>,
         pub fail_next_drops: Mutex<Option<ApiError>>,
         pub fail_next_lookup: Mutex<Option<ApiError>>,
+        /// Pages of older drops fail: all, or the one before this serial.
+        pub fail_older: Mutex<Option<(Option<i64>, Failure)>>,
         /// Behave like a server before R11-5 (no client_drop_id).
         pub no_client_drop_id: Mutex<bool>,
     }
@@ -377,6 +381,12 @@ pub(crate) mod tests {
             *self.calls.lock().unwrap() += 1;
             if let Some(e) = self.fail_next_drops.lock().unwrap().take() {
                 return Err(e);
+            }
+            if let (Page::Older { serial, .. }, Some((only, e))) =
+                (&page, *self.fail_older.lock().unwrap())
+                && only.is_none_or(|s| s == *serial)
+            {
+                return Err(e());
             }
             let all = self.of(wave_id);
             Ok(match page {
