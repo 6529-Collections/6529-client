@@ -181,6 +181,7 @@ impl<'a> Syncer<'a> {
                     status: 404 | 410, ..
                 }) => store.evict_revision(old)?,
                 // No reliable answer. Keep the copy until a later refresh.
+                Err(ApiError::Http { status: 408, .. }) => complete = false,
                 Err(e) if e.retryable() => complete = false,
                 _ => {}
             }

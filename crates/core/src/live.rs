@@ -10,12 +10,13 @@
 //!   dropped frames as [`Inbound::ResyncRequired`]; both trigger a catch-up
 //!   and gap repair.
 //! - A `DROP_UPDATE_REF` is resolved by fetching the drop.
-//! - Before the first catch-up, and after a failed catch-up, a failed fetch
-//!   or a frame that cannot be read, the next drop without that field runs a
-//!   catch-up. A drop with that field does so too, but waits up to 30
-//!   seconds after a failed try.
+//! - Before the first catch-up, and after a failed catch-up, a referenced
+//!   drop that could not be fetched or a frame that cannot be read, the next
+//!   drop without that field runs a catch-up. A drop with that field does so
+//!   too, but waits up to 30 seconds after a failed catch-up.
 //! - A page of older drops that could not be read again for edits is tried
-//!   later, also after a restart. New drops do not wait for it.
+//!   later, also after a restart. New drops do not wait for it, and reading
+//!   them does not shorten its own wait of up to 30 seconds.
 
 use crate::api::{Api, ApiError, DropRecord};
 use crate::outbox;
@@ -42,9 +43,27 @@ struct Tries {
     refused: u32,
 }
 
-/// How long to wait after this many failures in a row.
+/// How long to wait when this many tries in a row had failed before.
 fn delay(failures: u32) -> Duration {
     Duration::from_secs((1 << failures.min(5)).min(30))
+}
+
+/// The wait before something that failed is tried again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Wait {
+    failures: u32,
+    until: Option<Instant>,
+}
+
+impl Wait {
+    fn failed(&mut self) {
+        self.until = Some(Instant::now() + delay(self.failures));
+        self.failures += 1;
+    }
+
+    fn is_over(&self) -> bool {
+        self.until.is_none_or(|t| t <= Instant::now())
+    }
 }
 
 /// Whether the page may be readable later: the server is unreachable, busy
@@ -106,9 +125,11 @@ pub struct LiveSync<'a> {
     /// Pages that failed since they were kept.
     tries: BTreeMap<i64, Tries>,
     tried: u64,
-    failures: u32,
-    /// What an earlier failure left over is not tried again before this.
-    retry_at: Option<Instant>,
+    /// Set by a failed catch-up, cleared by one that completes.
+    catch_up_wait: Wait,
+    /// The same for pages to read again. A catch-up that completes says
+    /// nothing about them, so it leaves this alone.
+    page_wait: Wait,
 }
 
 impl std::fmt::Debug for LiveSync<'_> {
@@ -132,8 +153,8 @@ impl<'a> LiveSync<'a> {
             stale: false,
             tries: BTreeMap::new(),
             tried: 0,
-            failures: 0,
-            retry_at: None,
+            catch_up_wait: Wait::default(),
+            page_wait: Wait::default(),
         }
     }
 
@@ -173,11 +194,10 @@ impl<'a> LiveSync<'a> {
         });
         if done.is_ok() {
             self.behind = false;
-            self.failures = 0;
-            self.retry_at = None;
+            self.catch_up_wait = Wait::default();
             self.stats.resyncs += 1;
         } else {
-            self.wait();
+            self.catch_up_wait.failed();
         }
         done
     }
@@ -188,11 +208,24 @@ impl<'a> LiveSync<'a> {
         Ok(store.remove_refresh_point(&self.wave, top)?)
     }
 
-    /// Reads the page that ends at each kept point again. A point is kept
-    /// until its page was read. Pages that have not failed come first, newest
+    /// Reads what may be edited again. Anything short of all pages read waits.
+    fn refresh(&mut self, store: &mut Store) -> Result<usize, SyncError> {
+        let done = self.read_pages(store);
+        if matches!(done, Ok((_, true))) {
+            self.stale = false;
+            self.page_wait = Wait::default();
+        } else {
+            self.page_wait.failed();
+        }
+        Ok(done?.0)
+    }
+
+    /// Reads the page that ends at each kept point again; false if a drop
+    /// missing from one could not be checked. A point is kept until its page
+    /// was read or is given up. Pages that have not failed come first, newest
     /// first, then the one that has waited longest since its last try, so a
     /// page that keeps failing cannot hold up the others.
-    fn refresh(&mut self, store: &mut Store) -> Result<usize, SyncError> {
+    fn read_pages(&mut self, store: &mut Store) -> Result<(usize, bool), SyncError> {
         let mut inserted = 0;
         let mut failed = None;
         let mut complete = true;
@@ -239,37 +272,24 @@ impl<'a> LiveSync<'a> {
             }
             self.settle(store, top)?;
         }
-        if let Some(e) = failed {
-            self.wait();
-            return Err(e.into());
+        match failed {
+            Some(e) => Err(e.into()),
+            None => Ok((inserted, complete)),
         }
-        if !complete {
-            self.wait();
-            return Ok(inserted);
-        }
-        self.stale = false;
-        self.failures = 0;
-        self.retry_at = None;
-        Ok(inserted)
-    }
-
-    fn wait(&mut self) {
-        self.retry_at = Some(Instant::now() + delay(self.failures));
-        self.failures += 1;
     }
 
     /// What earlier failures left over. The drop at hand is saved, so a
     /// failed request here is not its error.
     fn left_over(&mut self, store: &mut Store) -> Result<(), SyncError> {
-        if !(self.behind || self.stale) || self.retry_at.is_some_and(|t| Instant::now() < t) {
-            return Ok(());
+        let mut done = Ok(0);
+        if self.behind && self.catch_up_wait.is_over() {
+            done = self.catch_up(store);
         }
-        let caught_up = if self.behind {
-            self.catch_up(store).map(|_| ())
-        } else {
-            Ok(())
-        };
-        match caught_up.and_then(|()| self.refresh(store).map(|_| ())) {
+        // Pages come after a complete catch-up.
+        if !self.behind && self.stale && self.page_wait.is_over() {
+            done = self.refresh(store);
+        }
+        match done {
             Err(SyncError::Store(e)) => Err(e.into()),
             _ => Ok(()),
         }
@@ -357,7 +377,16 @@ impl<'a> LiveSync<'a> {
                     drop_id: drop_id.clone(),
                 })
             }
-            Inbound::Reconnected | Inbound::ResyncRequired => self.resync(store),
+            Inbound::Reconnected => self.resync(store),
+            Inbound::ResyncRequired => {
+                self.missed_edits(store)?;
+                let mut inserted = self.catch_up(store)?;
+                // A busy server may repeat this, so pages keep their wait.
+                if self.page_wait.is_over() {
+                    inserted += self.refresh(store)?;
+                }
+                Ok(Effect::Resynced { inserted })
+            }
             // A drop frame that could not be decoded; its wave is unknown.
             Inbound::Other(kind)
                 if matches!(
@@ -651,12 +680,12 @@ mod tests {
             for _ in 2..MAX_REFUSALS {
                 for fail in [|| http(503), refusal] {
                     *api.fail_older.lock().unwrap() = Some((Some(old + 1), fail));
-                    live.retry_at = None;
+                    live.page_wait.until = Some(Instant::now());
                     push_next(&api, &mut live, &mut store).unwrap();
                     assert_eq!(store.refresh_points("w").unwrap(), [old]);
                 }
             }
-            live.retry_at = None;
+            live.page_wait.until = Some(Instant::now());
             push_next(&api, &mut live, &mut store).unwrap();
             let last = api.drops.lock().unwrap().last().unwrap().serial_no;
             assert_eq!(store.refresh_points("w").unwrap(), [last]);
@@ -705,8 +734,8 @@ mod tests {
         assert_eq!(content(&store, &old), "edited");
         assert_eq!(store.refresh_points("w").unwrap(), [first[9]]);
         // No other try before the delay is over.
-        assert!(live.retry_at.is_some());
-        live.retry_at = Some(Instant::now() + Duration::from_secs(60));
+        assert!(live.page_wait.until.is_some());
+        live.page_wait.until = Some(Instant::now() + Duration::from_secs(60));
         let calls = *api.calls.lock().unwrap();
         for _ in 0..5 {
             let s = api.add("w", 1)[0];
@@ -735,7 +764,7 @@ mod tests {
         *api.fail_older.lock().unwrap() = Some((None, unreadable));
         live.handle(&mut store, &Inbound::Reconnected).unwrap_err();
         *api.fail_older.lock().unwrap() = None;
-        live.retry_at = None;
+        live.page_wait.until = Some(Instant::now());
         let s = api.add("w", 1)[0];
         live.handle(&mut store, &frame(&api, "w", s)).unwrap();
         assert_eq!(content(&store, &edited), "edited");
@@ -786,7 +815,7 @@ mod tests {
         live.handle(&mut store, &Inbound::Reconnected).unwrap_err();
         assert_eq!(store.count("w").unwrap(), 215, "{name}");
         for i in 0..10 {
-            live.retry_at = None;
+            live.page_wait.until = Some(Instant::now());
             if i % 2 == 0 {
                 push_next(&api, &mut live, &mut store).unwrap();
             } else {
@@ -829,26 +858,165 @@ mod tests {
         let mut live = LiveSync::new(&api, "w");
         live.resync(&mut store).unwrap();
         *api.fail_older.lock().unwrap() = Some((None, || http(429)));
-        live.handle(&mut store, &Inbound::Reconnected).unwrap_err();
-        for failures in 2..5 {
-            live.retry_at = None;
-            push_next(&api, &mut live, &mut store).unwrap();
-            assert_eq!(live.failures, failures);
+        // Every failure lengthens it, after a reconnect or a drop.
+        for (i, seconds) in [1, 2, 4, 8].into_iter().enumerate() {
+            let before = Instant::now();
+            if i % 2 == 0 {
+                live.handle(&mut store, &Inbound::Reconnected).unwrap_err();
+            } else {
+                live.page_wait.until = Some(before);
+                push_next(&api, &mut live, &mut store).unwrap();
+            }
+            let until = live.page_wait.until.unwrap();
+            assert!(until >= before + Duration::from_secs(seconds));
+            assert!(until <= Instant::now() + Duration::from_secs(seconds));
         }
-        // An unreadable frame does not cut the delay short.
-        live.retry_at = Some(Instant::now() + Duration::from_secs(60));
-        let calls = *api.calls.lock().unwrap();
-        for _ in 0..5 {
+    }
+
+    #[test]
+    fn new_drops_do_not_shorten_the_wait_for_an_old_page() {
+        for fail in [|| http(429), || http(503), offline, unreadable] {
+            let api = FakeApi::default();
+            api.add("w", 10);
+            let mut store = Store::open_in_memory().unwrap();
+            let mut live = LiveSync::new(&api, "w");
+            live.resync(&mut store).unwrap();
+            let edited = edit(&api, 0);
+            api.add("w", 205);
+            *api.fail_older.lock().unwrap() = Some((None, fail));
+            live.handle(&mut store, &Inbound::Reconnected).unwrap_err();
+            live.page_wait.until = Some(Instant::now() + Duration::from_secs(60));
+            let wait = live.page_wait;
+            let reads = *api.older_failed.lock().unwrap();
+            assert_eq!(live.catch_up_wait, Wait::default());
+            for i in 0..8 {
+                // Something is missed, in one of four ways.
+                let missed = api.add("w", 1)[0];
+                match i % 4 {
+                    0 => {
+                        live.handle(&mut store, &Inbound::Other("unparseable".into()))
+                            .unwrap();
+                    }
+                    1 => {
+                        *api.fail_next_lookup.lock().unwrap() = Some(fail());
+                        let ev = Inbound::DropRef {
+                            wave_id: "w".into(),
+                            drop_id: format!("w-{missed}"),
+                            serial_no: missed,
+                            update_type: "DROP_UPDATE".into(),
+                        };
+                        live.handle(&mut store, &ev).unwrap_err();
+                    }
+                    2 => {
+                        live.handle(&mut store, &Inbound::ResyncRequired).unwrap();
+                    }
+                    _ => {
+                        *api.fail_next_drops.lock().unwrap() = Some(fail());
+                        live.handle(&mut store, &Inbound::Reconnected).unwrap_err();
+                        live.catch_up_wait.until = Some(Instant::now());
+                    }
+                }
+                // The next drop, without and with `prev_serial_no`.
+                if i < 4 {
+                    let s = api.add("w", 1)[0];
+                    live.handle(&mut store, &frame(&api, "w", s)).unwrap();
+                } else {
+                    push_next(&api, &mut live, &mut store).unwrap();
+                }
+                let last = api.drops.lock().unwrap().last().unwrap().serial_no;
+                assert_eq!(store.coverage("w").unwrap().last().unwrap().1, last);
+                assert!(store.holds_serial("w", missed).unwrap());
+                assert_eq!(live.catch_up_wait, Wait::default());
+                assert_eq!(live.page_wait, wait);
+                assert_eq!(*api.older_failed.lock().unwrap(), reads);
+            }
+            // Once it is over, a catch-up is followed by one more try.
+            live.page_wait.until = Some(Instant::now());
             live.handle(&mut store, &Inbound::Other("unparseable".into()))
                 .unwrap();
-            push_next(&api, &mut live, &mut store).unwrap();
+            let s = api.add("w", 1)[0];
+            live.handle(&mut store, &frame(&api, "w", s)).unwrap();
+            assert!(*api.older_failed.lock().unwrap() > reads);
+            assert_eq!(live.page_wait.failures, 2);
+            assert!(!live.page_wait.is_over());
+            // The page works again.
+            *api.fail_older.lock().unwrap() = None;
+            live.page_wait.until = Some(Instant::now());
+            let s = api.add("w", 1)[0];
+            live.handle(&mut store, &frame(&api, "w", s)).unwrap();
+            assert_eq!(content(&store, &edited), "edited");
+            assert!(store.refresh_points("w").unwrap().is_empty());
+            assert!(live.tries.is_empty());
+            assert_eq!(live.page_wait, Wait::default());
         }
+    }
+
+    #[test]
+    fn a_page_that_cannot_be_saved_waits_too() {
+        let dir =
+            std::env::temp_dir().join(format!("client-core-live-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("store.db");
+        let api = FakeApi::default();
+        let old = api.add("w", 10)[9];
+        let mut store = Store::open(&path).unwrap();
+        let mut live = LiveSync::new(&api, "w");
+        live.resync(&mut store).unwrap();
+        let edited = edit(&api, 0);
+        api.add("w", 205);
+        let other = rusqlite::Connection::open(&path).unwrap();
+        other
+            .execute_batch(&format!(
+                "CREATE TRIGGER no_room BEFORE INSERT ON drops WHEN NEW.id='{edited}'
+                 BEGIN SELECT RAISE(ABORT, 'no room'); END"
+            ))
+            .unwrap();
+        let e = live.handle(&mut store, &Inbound::Reconnected).unwrap_err();
+        assert!(matches!(e, SyncError::Store(_)));
+        assert_eq!(live.page_wait.failures, 1);
+        assert_eq!(store.refresh_points("w").unwrap(), [old]);
+        live.page_wait.until = Some(Instant::now() + Duration::from_secs(60));
+        let calls = *api.calls.lock().unwrap();
+        push_next(&api, &mut live, &mut store).unwrap();
         assert_eq!(*api.calls.lock().unwrap(), calls);
+        other.execute_batch("DROP TRIGGER no_room").unwrap();
+        live.page_wait.until = Some(Instant::now());
+        push_next(&api, &mut live, &mut store).unwrap();
+        assert_eq!(content(&store, &edited), "edited");
+        assert!(store.refresh_points("w").unwrap().is_empty());
+        drop((store, other));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_catch_up_waits_on_its_own() {
+        let api = FakeApi::default();
+        api.add("w", 10);
+        let mut store = Store::open_in_memory().unwrap();
+        let mut live = LiveSync::new(&api, "w");
+        live.resync(&mut store).unwrap();
+        for failures in 1..4 {
+            *api.fail_next_drops.lock().unwrap() = Some(http(503));
+            live.handle(&mut store, &Inbound::Reconnected).unwrap_err();
+            assert_eq!(live.catch_up_wait.failures, failures);
+        }
+        assert_eq!(live.page_wait, Wait::default());
+        // A drop with `prev_serial_no` waits, one without it does not.
+        live.catch_up_wait.until = Some(Instant::now() + Duration::from_secs(60));
+        let calls = *api.calls.lock().unwrap();
+        push_next(&api, &mut live, &mut store).unwrap();
+        assert_eq!(*api.calls.lock().unwrap(), calls);
+        let s = api.add("w", 1)[0];
+        live.handle(&mut store, &frame(&api, "w", s)).unwrap();
+        assert!(*api.calls.lock().unwrap() > calls);
+        assert_eq!(live.catch_up_wait, Wait::default());
+        assert!(store.refresh_points("w").unwrap().is_empty());
     }
 
     #[test]
     fn a_page_is_kept_until_its_missing_drops_were_checked() {
-        for fail in [offline, || http(503)] {
+        for fail in [offline, || http(503), || http(408)] {
             let api = FakeApi::default();
             let old = api.add("w", 10)[9];
             let mut store = Store::open_in_memory().unwrap();
@@ -860,7 +1028,12 @@ mod tests {
             live.handle(&mut store, &Inbound::Reconnected).unwrap();
             assert!(store.get("w", &hidden.id).unwrap().is_some());
             assert_eq!(store.refresh_points("w").unwrap(), [old]);
-            live.retry_at = None;
+            // This waits like any other failure.
+            assert_eq!(live.page_wait.failures, 1);
+            live.page_wait.until = Some(Instant::now() + Duration::from_secs(60));
+            push_next(&api, &mut live, &mut store).unwrap();
+            assert!(store.get("w", &hidden.id).unwrap().is_some());
+            live.page_wait.until = Some(Instant::now());
             push_next(&api, &mut live, &mut store).unwrap();
             assert!(store.get("w", &hidden.id).unwrap().is_none());
             assert!(store.refresh_points("w").unwrap().is_empty());
@@ -879,13 +1052,13 @@ mod tests {
         *api.fail_older.lock().unwrap() = Some((None, || http(503)));
         live.handle(&mut store, &Inbound::Reconnected).unwrap_err();
         for _ in 0..5 {
-            live.retry_at = None;
+            live.page_wait.until = Some(Instant::now());
             push_next(&api, &mut live, &mut store).unwrap();
         }
         store.add_refresh_point("w", new).unwrap();
         *api.fail_older.lock().unwrap() = Some((Some(new + 1), offline));
         for _ in 0..2 {
-            live.retry_at = None;
+            live.page_wait.until = Some(Instant::now());
             push_next(&api, &mut live, &mut store).unwrap();
         }
         assert_eq!(content(&store, &edited), "edited");
@@ -906,7 +1079,7 @@ mod tests {
             *api.fail_older.lock().unwrap() = Some((Some(first[9] + 1), fail));
             live.handle(&mut store, &Inbound::Reconnected).unwrap_err();
             assert_eq!(store.refresh_points("w").unwrap().len(), 3);
-            live.retry_at = None;
+            live.page_wait.until = Some(Instant::now());
             push_next(&api, &mut live, &mut store).unwrap();
             assert_eq!(content(&store, &edited), "edited");
             assert_eq!(store.refresh_points("w").unwrap(), [first[9]]);
